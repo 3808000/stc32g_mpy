@@ -1,0 +1,11 @@
+nested 42 40
+recovery 44
+identity True True
+buffer 30000 bababa
+replace -a-b-c- XaXbc !
+join one--two HELLO
+bounds [1, 2]
+copy [1, 2, 1, 2] [2, 2, 1, 1] [2, 1, 2, 1]
+domain
+SPI <SPI> I2C <I2C> Timer <Timer>
+timers [9, 90, 10]

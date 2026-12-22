@@ -1,0 +1,23 @@
+catchall ok
+value bad
+tuple type
+zero division by zero
+name name 'missing' is not defined
+index index out of range
+key 'b'
+type unsupported operand types for +
+generic division by zero
+normal
+else
+caught
+fin-body
+fin
+loop 0
+loop-fin 0
+loop-fin 1
+ret-fin
+ret 7
+prop deep
+reraise re
+assert assert msg
+override second

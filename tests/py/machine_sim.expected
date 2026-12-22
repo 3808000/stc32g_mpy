@@ -1,0 +1,9 @@
+on 1
+off 0
+toggle 1
+adc 2048 32776
+pwm duty 32768
+pwm duty2 65535
+uart any 0
+ticks 0
+ticks2 10

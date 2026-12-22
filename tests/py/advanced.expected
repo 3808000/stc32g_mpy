@@ -1,0 +1,16 @@
+spi 3
+spiread [255, 255, 255]
+spi2 2
+spi2read [255, 255]
+i2c []
+tm1 1
+tm2 2
+tm3 2
+mount True
+list0 []
+size 13
+read Hello W25Q64!
+list1 2
+remount True
+persist Hello W25Q64! BBB
+exists_b False

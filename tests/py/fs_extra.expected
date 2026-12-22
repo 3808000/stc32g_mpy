@@ -1,0 +1,12 @@
+mount True
+empty []
+big 2000 0123456789 789
+short short
+zero 0
+files ['big.txt', 'second.txt', 'zero.txt']
+second hello
+removed ['second.txt', 'zero.txt']
+again 1600 x x
+remount True
+persist x True
+final ['again.txt', 'second.txt']

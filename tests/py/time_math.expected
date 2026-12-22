@@ -1,0 +1,28 @@
+add 120 70
+add0 0
+addmax -2147483648
+addmin 2147483647
+addwrap -2
+addneg -50
+diff 6 1
+adddiff 123
+adddiff2 20
+fmod 1.0 -1.0
+fmodneg 1.0 -1.0
+fmodfrac 1.5 0.25
+fmodsmall 2.0 0.0
+fmodzero 0.0
+fmodbig 1.0 -1.0
+fmodbig2 1.0 -1.0
+fmodbig3 4.0
+fmodtiny True
+fmodtinyn True
+fmodtinyd True
+fmodbigtiny True
+fmodhuge True
+fmodtinyexact 1
+roots 1.0 1.0
+format 1.5 3 -0.125 [0.0, 1.00002, 2.0]
+nested [1, [-1.5, 2.25], 3.0, 4]
+scientific 1.0e+10 -1.0e-10 150.0 0.25
+class True True False

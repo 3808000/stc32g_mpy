@@ -1,0 +1,36 @@
+# Build outputs
+build-*/
+host/build/
+host/mpy_host
+host/mpy_host.exe
+host/mpy_host.pdb
+host/mpy_host_w25
+host/mpy_host_w25.pdb
+*.exe
+*.pdb
+*.LST
+*.obj
+*.hex
+*.bin
+*.omf
+*.map
+*.log
+
+# Local scratch / editor state
+.scratch/
+.zcode/
+__pycache__/
+*.pyc
+
+# Downloaded/vendor binaries (not redistributed)
+tools/stc251/C251.EXE.orig
+tools/stc251/compiler/
+
+# Third-party: keep only the Seekfree library source + license/readme needed for Keil builds
+third_party/seekfree_repo/*
+!third_party/seekfree_repo/LICENSE
+!third_party/seekfree_repo/README.md
+!third_party/seekfree_repo/README.en.md
+!third_party/seekfree_repo/Seekfree_STC32G144K_100Pin_Opensource_Library/
+third_party/seekfree_repo/Seekfree_STC32G144K_100Pin_Opensource_Library/*
+!third_party/seekfree_repo/Seekfree_STC32G144K_100Pin_Opensource_Library/libraries/
