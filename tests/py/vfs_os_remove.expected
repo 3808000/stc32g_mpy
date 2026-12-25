@@ -1,0 +1,6 @@
+mount True
+remove_list True
+rmdir_ok True
+remove_missing 2
+rmdir_tree True
+unlinked True

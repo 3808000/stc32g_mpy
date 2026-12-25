@@ -1,0 +1,8 @@
+mount True
+slot16 True
+slot_limit 28
+slot_data True
+slot_reuse True True
+sync_ok True
+remount True
+persist True True

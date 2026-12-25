@@ -15,6 +15,9 @@
 #if defined(_WIN32)
 #include <fcntl.h>
 #include <io.h>
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
 #endif
 
 #include "hal_host.h"
@@ -99,6 +102,7 @@ static int run_file(const char *path)
 
     host_hal_reset();
     mp_init();
+    mp_fs_boot();
 
     int rc = run_source(buf, path);
     free(buf);
@@ -109,6 +113,7 @@ static int run_code(const char *code)
 {
     host_hal_reset();
     mp_init();
+    mp_fs_boot();
     return run_source(code, "<string>");
 }
 
@@ -116,6 +121,7 @@ static int run_repl(void)
 {
     host_hal_reset();
     mp_init();
+    mp_fs_boot();
     host_set_realtime(1);
     host_capture_enable(0);
     mp_repl_init();
@@ -146,7 +152,25 @@ int main(int argc, char **argv)
             usage(stderr, argv[0]);
             return 2;
         }
+#if defined(_WIN32)
+        /* Narrow argv uses the system code page, while source files and the
+         * raw REPL use UTF-8. Recover the original Unicode argument. */
+        int count, rc = 1;
+        wchar_t **args = CommandLineToArgvW(GetCommandLineW(), &count);
+        int n = args && count >= 3 ? WideCharToMultiByte(CP_UTF8, 0, args[2], -1,
+                                                       NULL, 0, NULL, NULL) : 0;
+        char *src = n ? malloc((size_t)n) : NULL;
+        if (src && WideCharToMultiByte(CP_UTF8, 0, args[2], -1, src, n, NULL, NULL)) {
+            rc = run_code(src);
+        } else {
+            fprintf(stderr, "mpy_host: cannot decode -c argument\n");
+        }
+        free(src);
+        LocalFree(args);
+        return rc;
+#else
         return run_code(argv[2]);
+#endif
     }
 
     if (argv[1][0] == '-' && argv[1][1] != '\0') {

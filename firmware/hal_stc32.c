@@ -47,10 +47,7 @@ static uint8_t xdata hal_rx_ring[HAL_RX_RING_SIZE];
 static volatile uint16_t hal_rx_head;
 static volatile uint16_t hal_rx_tail;
 
-/* Sliding 8-byte history for the "@STCISP#" bootloader request sequence. */
-static uint8_t hal_isp_hist[8];
-static uint8_t hal_isp_hist_idx;
-static uint8_t hal_isp_hist_count;
+static uint8_t hal_isp_state;
 static volatile uint8_t hal_bootloader_request;
 static uint8_t hal_out_last_cr;
 
@@ -133,25 +130,7 @@ static void hal_poll_bootloader(void)
 /* Console: USB CDC + XRAM ring buffer                                       */
 /* ------------------------------------------------------------------------- */
 
-static uint8_t hal_isp_magic_match(void)
-{
-    static const uint8_t magic[8] = { '@', 'S', 'T', 'C', 'I', 'S', 'P', '#' };
-    uint8_t i;
-    uint8_t pos = hal_isp_hist_idx;   /* oldest byte once history is full */
-
-    if (hal_isp_hist_count < 8u)
-    {
-        return 0u;
-    }
-    for (i = 0; i < 8u; i++)
-    {
-        if (hal_isp_hist[(pos + i) & 7u] != magic[i])
-        {
-            return 0u;
-        }
-    }
-    return 1u;
-}
+#include "hal_isp.h"
 
 /* USB CDC RX callback; runs in the USB interrupt context.  Keep it short:
  * push bytes into the ring, handle Ctrl-C, and scan for "@STCISP#".  The
@@ -199,19 +178,9 @@ static void hal_usb_rx_cb(uint8 *buff, uint16 len) HAL_USB_CALLBACK_ATTR
             mp_interrupt = 1;
         }
 
-        /* Sliding-window detection of "@STCISP#" across USB packets. */
-        hal_isp_hist[hal_isp_hist_idx] = b;
-        hal_isp_hist_idx = (uint8_t)((hal_isp_hist_idx + 1u) & 7u);
-        if (hal_isp_hist_count < 8u)
+        if (hal_isp_feed(&hal_isp_state, b))
         {
-            hal_isp_hist_count++;
-        }
-        if (hal_isp_hist_count >= 8u)
-        {
-            if (hal_isp_magic_match())
-            {
-                hal_bootloader_request = 1;
-            }
+            hal_bootloader_request = 1;
         }
     }
 
@@ -226,8 +195,7 @@ void mp_hal_init(void)
 
     hal_rx_head = 0;
     hal_rx_tail = 0;
-    hal_isp_hist_idx = 0;
-    hal_isp_hist_count = 0;
+    hal_isp_state = 0;
     hal_bootloader_request = 0;
     hal_tick_ms = 0;
     mp_interrupt = 0;
@@ -1018,6 +986,7 @@ int mp_hal_nvm_read(uint32_t addr, uint8_t *buf, uint16_t len)
     return 1;
 }
 
+#ifndef MP_FS_PROBE
 int mp_hal_nvm_write(uint32_t addr, const uint8_t *buf, uint16_t len)
 {
     uint16_t i;
@@ -1042,6 +1011,7 @@ int mp_hal_nvm_erase_sector(uint32_t addr)
     system_delay_ms(1);            /* erase is ~4-6 ms; CPU already idles */
     return 1;
 }
+#endif /* !MP_FS_PROBE */
 #endif /* MP_FS_INTERNAL */
 
 /* ========================================================================= */

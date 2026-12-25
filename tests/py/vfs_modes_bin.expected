@@ -1,0 +1,7 @@
+mount True
+wr_bin True
+rplus_b True
+wplus_b True
+aplus_b True
+xplus_b True
+x_bin_exists 17

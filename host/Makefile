@@ -33,11 +33,15 @@ BOOT_INT_OBJS := $(INT_DIR)/test_boot.o $(INT_DIR)/hal_host.o $(INT_SRC_OBJS)
 BOOT_W25_OBJS := $(W25_DIR)/test_boot.o $(W25_DIR)/hal_host.o $(W25_SRC_OBJS)
 BOOT_INT_BIN  := $(BUILD_DIR)/test_boot_internal
 BOOT_W25_BIN  := $(BUILD_DIR)/test_boot_w25
+PROBE_BIN     := $(BUILD_DIR)/test_boot_probe
+PROBE_OBJS    := $(filter-out $(INT_DIR)/src_mp_fs.o $(INT_DIR)/src_mp_vfs.o $(INT_DIR)/test_boot.o,$(BOOT_INT_OBJS)) \
+                 $(INT_DIR)/probe_fs.o $(INT_DIR)/probe_vfs.o $(INT_DIR)/probe_boot.o
 
 DEPS := $(INT_SRC_OBJS:.o=.d) $(INT_HOST_OBJS:.o=.d) \
         $(W25_SRC_OBJS:.o=.d) $(W25_HOST_OBJS:.o=.d) \
         $(HAL_TEST_OBJS:.o=.d) $(REPL_OBJS:.o=.d) \
-        $(INT_DIR)/test_boot.d $(W25_DIR)/test_boot.d
+        $(INT_DIR)/test_boot.d $(W25_DIR)/test_boot.d \
+        $(INT_DIR)/probe_fs.d $(INT_DIR)/probe_vfs.d $(INT_DIR)/probe_boot.d
 
 ifneq ($(strip $(MPY_HOST)),)
 TEST_HOSTS  := $(MPY_HOST)
@@ -107,9 +111,19 @@ test_repl: $(REPL_OBJS)
 	$(CC) $(CFLAGS) $(REPL_OBJS) -o $(BUILD_DIR)/test_repl $(LDFLAGS) $(LDLIBS)
 	./$(BUILD_DIR)/test_repl
 
-test_boot: $(BOOT_INT_BIN) $(BOOT_W25_BIN)
+$(INT_DIR)/probe_%.o: $(SRC_DIR)/mp_%.c | $(INT_DIR)
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(INT_DEF) -DMP_FS_PROBE=1 -MMD -MP -c $< -o $@
+
+$(INT_DIR)/probe_boot.o: ../tests/test_boot.c | $(INT_DIR)
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(INT_DEF) -DMP_FS_PROBE=1 -MMD -MP -c $< -o $@
+
+$(PROBE_BIN): $(PROBE_OBJS)
+	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS) $(LDLIBS)
+
+test_boot: $(BOOT_INT_BIN) $(BOOT_W25_BIN) $(PROBE_BIN)
 	./$(BOOT_INT_BIN)
 	./$(BOOT_W25_BIN)
+	./$(PROBE_BIN)
 
 test_scripts: $(SCRIPT_DEPS)
 	@for h in $(TEST_HOSTS); do \

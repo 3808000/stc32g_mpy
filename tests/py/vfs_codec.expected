@@ -1,0 +1,11 @@
+mount True
+encode True True
+decode True
+encode_explicit True
+decode_explicit True
+bytes 4 0 65 255 True True True
+brepr True
+utf8_text True True
+utf8_bin True True
+nul_bin True True True
+nul_text True True True

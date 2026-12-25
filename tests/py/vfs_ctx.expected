@@ -1,0 +1,14 @@
+mount True
+closed0 False
+flush None
+closed1 True
+closed2 True
+closed_read err
+closed_data True
+ctx_ok True
+ctx_exc ctxboom True
+ctx_data True
+ret_close True
+ret_data True
+fn_exc inner True
+fn_data True

@@ -1,0 +1,350 @@
+{
+  "name": "stc32g-mpy",
+  "displayName": "STC32G MicroPython",
+  "description": "STC32G144K246 MicroPython 兼容固件的 VS Code 插件：设备文件树、虚拟文件编辑、上传/下载、raw REPL 运行脚本与 REPL 终端。",
+  "version": "0.1.0",
+  "publisher": "stc32g-mpy",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "micropython",
+    "stc32g",
+    "stc32g144k246",
+    "serial",
+    "repl",
+    "w25q"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "onView:stcMpy.deviceFiles",
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "stcMpy",
+          "title": "STC MicroPython",
+          "icon": "media/stc-mpy.svg"
+        }
+      ]
+    },
+    "views": {
+      "stcMpy": [
+        {
+          "id": "stcMpy.deviceFiles",
+          "name": "设备文件",
+          "contextualTitle": "STC MicroPython"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "stcMpy.deviceFiles",
+        "contents": "尚未连接 STC32G 设备。\n[连接设备](command:stcMpy.connect)\n[选择串口](command:stcMpy.selectPort)\n连接后会显示设备上的文件与目录，可直接打开编辑并保存回设备。"
+      }
+    ],
+    "commands": [
+      {
+        "command": "stcMpy.connect",
+        "title": "连接设备",
+        "category": "STC MicroPython",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "stcMpy.disconnect",
+        "title": "断开连接",
+        "category": "STC MicroPython",
+        "icon": "$(debug-disconnect)"
+      },
+      {
+        "command": "stcMpy.selectPort",
+        "title": "选择串口",
+        "category": "STC MicroPython",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "stcMpy.refresh",
+        "title": "刷新设备文件",
+        "category": "STC MicroPython",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "stcMpy.openRepl",
+        "title": "打开 REPL 终端",
+        "category": "STC MicroPython",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "stcMpy.runFile",
+        "title": "在设备上运行当前文件",
+        "category": "STC MicroPython",
+        "icon": "$(play)"
+      },
+      {
+        "command": "stcMpy.uploadFile",
+        "title": "上传当前文件到设备",
+        "category": "STC MicroPython",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "stcMpy.uploadFolder",
+        "title": "上传文件夹到设备",
+        "category": "STC MicroPython"
+      },
+      {
+        "command": "stcMpy.downloadFile",
+        "title": "下载到本地",
+        "category": "STC MicroPython",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "stcMpy.downloadFolder",
+        "title": "下载文件夹到本地",
+        "category": "STC MicroPython"
+      },
+      {
+        "command": "stcMpy.newFile",
+        "title": "新建文件",
+        "category": "STC MicroPython",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "stcMpy.newFolder",
+        "title": "新建文件夹",
+        "category": "STC MicroPython",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "stcMpy.renameEntry",
+        "title": "重命名",
+        "category": "STC MicroPython"
+      },
+      {
+        "command": "stcMpy.deleteEntry",
+        "title": "删除",
+        "category": "STC MicroPython",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "stcMpy.softReset",
+        "title": "软复位设备",
+        "category": "STC MicroPython",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "stcMpy.hardReset",
+        "title": "硬件复位设备",
+        "category": "STC MicroPython",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "stcMpy.deviceInfo",
+        "title": "设备信息",
+        "category": "STC MicroPython",
+        "icon": "$(info)"
+      },
+      {
+        "command": "stcMpy.statusMenu",
+        "title": "设备菜单",
+        "category": "STC MicroPython"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "stcMpy.statusMenu",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "stcMpy.connect",
+          "when": "view == stcMpy.deviceFiles && !stcMpy.connected",
+          "group": "navigation@0"
+        },
+        {
+          "command": "stcMpy.disconnect",
+          "when": "view == stcMpy.deviceFiles && stcMpy.connected",
+          "group": "navigation@0"
+        },
+        {
+          "command": "stcMpy.refresh",
+          "when": "view == stcMpy.deviceFiles && stcMpy.connected",
+          "group": "navigation@1"
+        },
+        {
+          "command": "stcMpy.newFile",
+          "when": "view == stcMpy.deviceFiles && stcMpy.connected",
+          "group": "navigation@2"
+        },
+        {
+          "command": "stcMpy.newFolder",
+          "when": "view == stcMpy.deviceFiles && stcMpy.connected",
+          "group": "navigation@3"
+        },
+        {
+          "command": "stcMpy.openRepl",
+          "when": "view == stcMpy.deviceFiles && stcMpy.connected",
+          "group": "navigation@4"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "stcMpy.runFile",
+          "when": "view == stcMpy.deviceFiles && viewItem == filePy",
+          "group": "1_run@1"
+        },
+        {
+          "command": "stcMpy.downloadFile",
+          "when": "view == stcMpy.deviceFiles && viewItem =~ /^file/",
+          "group": "2_transfer@1"
+        },
+        {
+          "command": "stcMpy.downloadFolder",
+          "when": "view == stcMpy.deviceFiles && viewItem == dir",
+          "group": "2_transfer@1"
+        },
+        {
+          "command": "stcMpy.newFile",
+          "when": "view == stcMpy.deviceFiles && viewItem =~ /^(dir|root)$/",
+          "group": "3_create@1"
+        },
+        {
+          "command": "stcMpy.newFolder",
+          "when": "view == stcMpy.deviceFiles && viewItem =~ /^(dir|root)$/",
+          "group": "3_create@2"
+        },
+        {
+          "command": "stcMpy.renameEntry",
+          "when": "view == stcMpy.deviceFiles && viewItem =~ /^(file|dir)$/",
+          "group": "4_modify@1"
+        },
+        {
+          "command": "stcMpy.deleteEntry",
+          "when": "view == stcMpy.deviceFiles && viewItem =~ /^(file|dir)$/",
+          "group": "4_modify@2"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "stcMpy.runFile",
+          "when": "stcMpy.connected && resourceScheme != stc-mpy && resourceExtname == .py && !explorerResourceIsFolder",
+          "group": "1_stc@1"
+        },
+        {
+          "command": "stcMpy.uploadFile",
+          "when": "stcMpy.connected && resourceScheme != stc-mpy && !explorerResourceIsFolder",
+          "group": "1_stc@2"
+        },
+        {
+          "command": "stcMpy.uploadFolder",
+          "when": "stcMpy.connected && resourceScheme != stc-mpy && explorerResourceIsFolder",
+          "group": "1_stc@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "stcMpy.runFile",
+          "when": "stcMpy.connected && resourceExtname == .py",
+          "group": "navigation@1"
+        },
+        {
+          "command": "stcMpy.uploadFile",
+          "when": "stcMpy.connected && resourceScheme != stc-mpy",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "stcMpy.runFile",
+          "when": "stcMpy.connected && resourceExtname == .py",
+          "group": "1_stc@1"
+        },
+        {
+          "command": "stcMpy.uploadFile",
+          "when": "stcMpy.connected && resourceScheme != stc-mpy",
+          "group": "1_stc@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "STC MicroPython",
+      "properties": {
+        "stcMpy.port": {
+          "type": "string",
+          "default": "",
+          "description": "串口名称（例如 COM8 或 /dev/ttyACM0）。留空时自动检测并记住上次选择的串口。"
+        },
+        "stcMpy.baudrate": {
+          "type": "number",
+          "default": 115200,
+          "description": "串口波特率（USB CDC 通常任意值均可）。"
+        },
+        "stcMpy.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "用于运行串口桥接脚本的 Python 3 可执行文件。留空时自动查找（需要 Python 3.6+，仅使用标准库）。"
+        },
+        "stcMpy.autoConnect": {
+          "type": "boolean",
+          "default": false,
+          "description": "VS Code 启动后自动连接设备。"
+        },
+        "stcMpy.softResetOnConnect": {
+          "type": "boolean",
+          "default": false,
+          "description": "连接时先执行一次软复位（清空设备端全局变量和句柄）。"
+        },
+        "stcMpy.uploadPathMode": {
+          "type": "string",
+          "enum": [
+            "workspaceRelative",
+            "root"
+          ],
+          "enumDescriptions": [
+            "按工作区相对路径上传到设备",
+            "上传到设备根目录（使用本地文件名）"
+          ],
+          "default": "workspaceRelative",
+          "description": "上传单个文件时目标路径的计算方式。"
+        },
+        "stcMpy.autoCreateDirectories": {
+          "type": "boolean",
+          "default": true,
+          "description": "上传文件时自动创建缺失的父目录（目录也占用设备槽位）。"
+        },
+        "stcMpy.verifyUpload": {
+          "type": "boolean",
+          "default": true,
+          "description": "写入后读回设备文件并逐字节比对。"
+        },
+        "stcMpy.safeUpload": {
+          "type": "boolean",
+          "default": true,
+          "description": "使用临时文件 + 校验 + 改名的方式保存文件；空间/槽位不足时提示是否直接覆盖已有文件。关闭后始终直接覆盖写入。"
+        },
+        "stcMpy.chunkSize": {
+          "type": "number",
+          "default": 512,
+          "minimum": 256,
+          "maximum": 1024,
+          "description": "文件传输时每个 raw REPL 数据块的字节数。"
+        },
+        "stcMpy.runTimeoutSeconds": {
+          "type": "number",
+          "default": 30,
+          "minimum": 1,
+          "maximum": 300,
+          "description": "在设备上运行脚本的超时时间（秒）。"
+        }
+      }
+    }
+  }
+}

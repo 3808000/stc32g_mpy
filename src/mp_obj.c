@@ -5,6 +5,9 @@
 #include "mpy.h"
 #include "mp_ast.h"
 #include "mp_obj_internal.h"
+#if MP_ENABLE_VFS
+#include "mp_vfs.h"
+#endif
 
 #if defined(__SDCC) && defined(__SDCC_mcs251)
 #define MPX __xdata
@@ -171,6 +174,11 @@ static void release_p(MPX MpObj *h) MP_REENTRANT
         }
         break;
     }
+    case MP_FILE:
+#if MP_ENABLE_VFS
+        mp_file_release((void *)h);
+#endif
+        break;
     default:
         break;
     }
@@ -295,6 +303,23 @@ MpValue mp_str_new(const char *s, uint16_t len)
 MpValue mp_str_cstr(const char *s)
 {
     return mp_str_new(s, s_len(s));
+}
+
+MpValue mp_bytes_new(const char *s, uint16_t len)
+{
+    MPX MpStr *o = (MPX MpStr *)new_obj(MP_BYTES,
+                                        (uint32_t)sizeof(MpStr) + len);
+    MpValue v;
+    uint16_t i;
+    if (o == NULL) return mp_none();
+    o->len = len;
+    o->buf[len] = '\0';
+    if (s != NULL) {
+        for (i = 0; i < len; i++) o->buf[i] = s[i];
+    }
+    v.type = MP_BYTES;
+    v.u.p = o;
+    return v;
 }
 
 MpValue mp_list_new(uint16_t cap)
@@ -652,6 +677,9 @@ int mp_truthy(MpValue v)
     if (t >= MP_STR && t <= MP_TUPLE) {
         return v.u.p != NULL && ((MPX MpStr *)v.u.p)->len != 0u;
     }
+    if (t == MP_BYTES) {
+        return v.u.p != NULL && ((MPX MpStr *)v.u.p)->len != 0u;
+    }
     if (t == MP_DICT) {
         return v.u.p != NULL && ((MPX MpDict *)v.u.p)->len != 0u;
     }
@@ -687,7 +715,8 @@ static int value_equal(const MPX MpValue *a, const MPX MpValue *b,
     switch (ta) {
     case MP_NONE:
         return 1;
-    case MP_STR: {
+    case MP_STR:
+    case MP_BYTES: {
         MPX MpStr *sa = (MPX MpStr *)pa;
         MPX MpStr *sb = (MPX MpStr *)pb;
         if (sa == NULL || sb == NULL) {
@@ -790,7 +819,7 @@ int mp_compare(MpValue a, MpValue b, uint8_t op, int *out)
             mp_int_t ib = b.u.i;
             cmp = ia < ib ? -1 : (ia > ib ? 1 : 0);
         }
-    } else if (ta == MP_STR && tb == MP_STR) {
+    } else if (ta == tb && (ta == MP_STR || ta == MP_BYTES)) {
         MPX MpStr *sa = (MPX MpStr *)a.u.p;
         MPX MpStr *sb = (MPX MpStr *)b.u.p;
         if (sa == NULL || sb == NULL) {
@@ -850,6 +879,9 @@ mp_int_t mp_seq_len(MpValue v)
     if (t >= MP_STR && t <= MP_TUPLE) {
         return v.u.p != NULL ? (mp_int_t)((MPX MpStr *)v.u.p)->len : 0;
     }
+    if (t == MP_BYTES) {
+        return v.u.p != NULL ? (mp_int_t)((MPX MpStr *)v.u.p)->len : 0;
+    }
     if (t == MP_DICT) {
         return v.u.p != NULL ? (mp_int_t)((MPX MpDict *)v.u.p)->len : 0;
     }
@@ -875,6 +907,8 @@ int mp_seq_get(MpValue v, mp_int_t idx, MpValue *out)
     }
     if (t >= MP_STR && t <= MP_TUPLE) {
         len = (mp_int_t)((MPX MpStr *)p)->len;
+    } else if (t == MP_BYTES) {
+        len = (mp_int_t)((MPX MpStr *)p)->len;
     } else if (t == MP_DICT) {
         len = (mp_int_t)((MPX MpDict *)p)->len;
     } else if (t == MP_RANGE) {
@@ -894,6 +928,10 @@ int mp_seq_get(MpValue v, mp_int_t idx, MpValue *out)
         if (res.type != MP_STR) {
             return 0;
         }
+    } else if (t == MP_BYTES) {
+        MPX MpStr *s = (MPX MpStr *)p;
+        res.type = MP_INT;
+        res.u.i = (mp_int_t)(uint8_t)s->buf[idx];
     } else if (t == MP_RANGE) {
         MPX MpRange *r = (MPX MpRange *)p;
         res.type = MP_INT;
@@ -1077,7 +1115,8 @@ bad_float:
 /* ------------------------------------------------------------------------- */
 static const char *const type_names[] = {
     "NoneType", "bool", "int", "float", "str", "list", "tuple", "dict",
-    "function", "builtin_function", "module", "range", "object", "method"
+    "function", "builtin_function", "module", "range", "object", "method",
+    "bytes", "file", "OSError"
 };
 
 static const char *const cls_names[] = {
@@ -1086,7 +1125,7 @@ static const char *const cls_names[] = {
 
 const char *mp_type_name(uint8_t type)
 {
-    if (type <= MP_METHOD) {
+    if (type < (uint8_t)(sizeof(type_names) / sizeof(type_names[0]))) {
         return type_names[type];
     }
     return "object";
@@ -1211,12 +1250,104 @@ static void ri(mp_int_t v)
                           v, 10u, 0u);
 }
 
+/* Length of a valid UTF-8 sequence at p, or 0 if invalid/truncated. */
+static uint8_t utf8_seq_len(const MPX char *p, uint16_t rem)
+{
+    uint8_t c = (uint8_t)p[0];
+    uint8_t c1;
+
+    if (c < 0xC2u) {
+        return 0u;
+    }
+    if (c <= 0xDFu) {
+        if (rem < 2u) return 0u;
+        c1 = (uint8_t)p[1];
+        return (c1 & 0xC0u) == 0x80u ? 2u : 0u;
+    }
+    if (c >= 0xE0u && c <= 0xEFu) {
+        uint8_t c2;
+        if (rem < 3u) return 0u;
+        c1 = (uint8_t)p[1];
+        c2 = (uint8_t)p[2];
+        if ((c2 & 0xC0u) != 0x80u) return 0u;
+        if (c == 0xE0u) return (c1 >= 0xA0u && c1 <= 0xBFu) ? 3u : 0u;
+        if (c == 0xEDu) return (c1 >= 0x80u && c1 <= 0x9Fu) ? 3u : 0u;
+        return (c1 & 0xC0u) == 0x80u ? 3u : 0u;
+    }
+    if (c >= 0xF0u && c <= 0xF4u) {
+        uint8_t c2, c3;
+        if (rem < 4u) return 0u;
+        c1 = (uint8_t)p[1];
+        c2 = (uint8_t)p[2];
+        c3 = (uint8_t)p[3];
+        if ((c2 & 0xC0u) != 0x80u || (c3 & 0xC0u) != 0x80u) return 0u;
+        if (c == 0xF0u) return (c1 >= 0x90u && c1 <= 0xBFu) ? 4u : 0u;
+        if (c == 0xF4u) return (c1 >= 0x80u && c1 <= 0x8Fu) ? 4u : 0u;
+        return (c1 & 0xC0u) == 0x80u ? 4u : 0u;
+    }
+    return 0u;
+}
+
 static void str_repr(MPX MpStr *s)
 {
     const char *hex = "0123456789abcdef";
     uint16_t len = s->len;
     uint16_t i;
 
+    rc('\'');
+    for (i = 0; i < len; i++) {
+        uint8_t ch = (uint8_t)s->buf[i];
+        if (ch == '\\' || ch == '\'') {
+            rc('\\');
+            rc((char)ch);
+        } else if (ch == '\n' || ch == '\r' || ch == '\t') {
+            rc('\\');
+            rc(ch == '\n' ? 'n' : (ch == '\r' ? 'r' : 't'));
+        } else if (ch < 32u || ch == 127u) {
+            rc('\\');
+            rc('x');
+            rc(hex[(ch >> 4) & 0x0Fu]);
+            rc(hex[ch & 0x0Fu]);
+        } else if (ch >= 128u) {
+            uint8_t n = utf8_seq_len(&s->buf[i], (uint16_t)(len - i));
+            if (n != 0u) {
+                uint8_t j;
+                for (j = 0; j < n; j++) {
+                    rc(s->buf[i + j]);
+                }
+                i = (uint16_t)(i + n - 1u);
+            } else {
+                rc('\\');
+                rc('x');
+                rc(hex[(ch >> 4) & 0x0Fu]);
+                rc(hex[ch & 0x0Fu]);
+            }
+        } else {
+            rc((char)ch);
+        }
+    }
+    rc('\'');
+}
+
+static uint8_t bytes_escape_len(uint8_t ch)
+{
+    if (ch == '\\' || ch == '\'' || ch == '\n' || ch == '\r' || ch == '\t') {
+        return 2u;
+    }
+    if (ch < 32u || ch >= 127u) {
+        return 4u;
+    }
+    return 1u;
+}
+
+/* Nested bytes follow the normal 512-byte formatting buffer. */
+static void bytes_repr(MPX MpStr *s)
+{
+    const char *hex = "0123456789abcdef";
+    uint16_t len = s->len;
+    uint16_t i;
+
+    rc('b');
     rc('\'');
     for (i = 0; i < len; i++) {
         uint8_t ch = (uint8_t)s->buf[i];
@@ -1236,6 +1367,55 @@ static void str_repr(MPX MpStr *s)
         }
     }
     rc('\'');
+}
+
+/* Top-level bytes repr/str is not subject to the 512-byte limit so tools
+ * such as mpremote can print(binary chunks) losslessly. */
+static MpValue bytes_to_str(MpValue v)
+{
+    MPX MpStr *s = (MPX MpStr *)v.u.p;
+    const char *hex = "0123456789abcdef";
+    MpValue res;
+    MPX MpStr *o;
+    uint32_t total = 3u;
+    uint16_t i, k = 0;
+
+    if (s == NULL) {
+        return mp_str_new("b''", 3u);
+    }
+    for (i = 0; i < s->len; i++) {
+        total += (uint32_t)bytes_escape_len((uint8_t)s->buf[i]);
+    }
+    if (total > 65534u) {
+        mp_error_set("string too long");
+        return mp_none();
+    }
+    res = mp_str_alloc((uint16_t)total);
+    if (res.type != MP_STR) {
+        return mp_none();
+    }
+    o = (MPX MpStr *)res.u.p;
+    o->buf[k++] = 'b';
+    o->buf[k++] = '\'';
+    for (i = 0; i < s->len; i++) {
+        uint8_t ch = (uint8_t)s->buf[i];
+        if (ch == '\\' || ch == '\'') {
+            o->buf[k++] = '\\';
+            o->buf[k++] = (char)ch;
+        } else if (ch == '\n' || ch == '\r' || ch == '\t') {
+            o->buf[k++] = '\\';
+            o->buf[k++] = ch == '\n' ? 'n' : (ch == '\r' ? 'r' : 't');
+        } else if (ch < 32u || ch >= 127u) {
+            o->buf[k++] = '\\';
+            o->buf[k++] = 'x';
+            o->buf[k++] = hex[(ch >> 4) & 0x0Fu];
+            o->buf[k++] = hex[ch & 0x0Fu];
+        } else {
+            o->buf[k++] = (char)ch;
+        }
+    }
+    o->buf[k] = '\'';
+    return res;
 }
 
 static void fmt_repr(const MPX MpValue *v, uint8_t depth) MP_REENTRANT
@@ -1268,6 +1448,29 @@ static void fmt_repr(const MPX MpValue *v, uint8_t depth) MP_REENTRANT
         }
         break;
     }
+    case MP_BYTES: {
+        void *pv = v->u.p;
+        if (pv != NULL) {
+            bytes_repr((MPX MpStr *)pv);
+        } else {
+            rs("b''");
+        }
+        break;
+    }
+    case MP_OSERROR: {
+        void *pv = v->u.p;
+        if (pv != NULL && ((MPX MpStr *)pv)->len) {
+            rs("OSError(");
+            str_repr((MPX MpStr *)pv);
+            rc(')');
+        } else {
+            rs("OSError()");
+        }
+        break;
+    }
+    case MP_FILE:
+        rs("<file>");
+        break;
     case MP_LIST:
     case MP_TUPLE: {
         MPX MpValue *items;
@@ -1376,7 +1579,10 @@ static MpValue to_str_common(const MpValue *v, int as_str)
     char *buf;
     MpValue res;
 
-    if (as_str && t == MP_STR) {
+    if (t == MP_BYTES) {
+        return bytes_to_str(*v);
+    }
+    if (as_str && (t == MP_STR || t == MP_OSERROR)) {
         MPX MpStr *s = (MPX MpStr *)v->u.p;
         const char *d = NULL;
         uint16_t len = 0;

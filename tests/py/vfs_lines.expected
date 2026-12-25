@@ -1,0 +1,7 @@
+mount True
+readline 'alpha\n' 'beta\n' 2 '\n' 'gamma'
+iter 4 'alpha\n' '\n' 'gamma'
+readn 'alpha' '' '\nbe'
+eof 'alpha\nbeta\n\ngamma' '' '' 0
+bin_lines True True True
+bin_iter 3 True

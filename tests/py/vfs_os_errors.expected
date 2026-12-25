@@ -1,0 +1,11 @@
+mount True
+mkdir_exists 17
+mkdir_parent 2
+chdir_missing 2
+chdir_file 20
+rmdir_nonempty 39
+rmdir_file 20
+rmdir_missing 2
+open_dir 21
+remove_dir 21
+stat_missing 2

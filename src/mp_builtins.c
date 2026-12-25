@@ -8,6 +8,9 @@
 #include "mp_hal.h"
 #include "mp_obj_internal.h"
 #include "mp_ast.h"
+#if MP_ENABLE_VFS
+#include "mp_vfs.h"
+#endif
 
 #define ARG_ANY 0xFFFFu
 
@@ -147,6 +150,76 @@ static int str_arg(MpValue v, const char **p, uint16_t *n)
 static MpValue one_char_str(char c)
 {
     return mp_str_new(&c, 1u);
+}
+
+/* Encoding names: 1 = UTF-8, 2 = ASCII, 0 = unknown. */
+static int enc_kind(const char *p, uint16_t n)
+{
+    char norm[10];
+    uint16_t i, k = 0;
+    if (p == NULL) return 0;
+    for (i = 0; i < n && k < 9u; i++) {
+        char c = p[i];
+        if (c == '-' || c == '_' || c == ' ') continue;
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        norm[k++] = c;
+    }
+    norm[k] = '\0';
+    if (k == 4u && norm[0] == 'u' && norm[1] == 't' &&
+        norm[2] == 'f' && norm[3] == '8') {
+        return 1;
+    }
+    if (k == 5u && norm[0] == 'a' && norm[1] == 's' &&
+        norm[2] == 'c' && norm[3] == 'i' && norm[4] == 'i') {
+        return 2;
+    }
+    return 0;
+}
+
+/* Strict UTF-8 validation (rejects overlongs, surrogates and >U+10FFFF). */
+int mp_utf8_valid(const uint8_t *p, uint16_t len)
+{
+    uint32_t i = 0;
+    uint32_t n = (uint32_t)len;
+    while (i < n) {
+        uint8_t c = p[i];
+        if (c < 0x80u) {
+            i++;
+        } else if (c >= 0xC2u && c <= 0xDFu) {
+            if (i + 1u >= n || (p[i + 1u] & 0xC0u) != 0x80u) return 0;
+            i += 2u;
+        } else if (c == 0xE0u) {
+            if (i + 2u >= n || p[i + 1u] < 0xA0u || p[i + 1u] > 0xBFu ||
+                (p[i + 2u] & 0xC0u) != 0x80u) return 0;
+            i += 3u;
+        } else if ((c >= 0xE1u && c <= 0xECu) || c == 0xEEu || c == 0xEFu) {
+            if (i + 2u >= n || (p[i + 1u] & 0xC0u) != 0x80u ||
+                (p[i + 2u] & 0xC0u) != 0x80u) return 0;
+            i += 3u;
+        } else if (c == 0xEDu) {
+            if (i + 2u >= n || p[i + 1u] < 0x80u || p[i + 1u] > 0x9Fu ||
+                (p[i + 2u] & 0xC0u) != 0x80u) return 0;
+            i += 3u;
+        } else if (c == 0xF0u) {
+            if (i + 3u >= n || p[i + 1u] < 0x90u || p[i + 1u] > 0xBFu ||
+                (p[i + 2u] & 0xC0u) != 0x80u ||
+                (p[i + 3u] & 0xC0u) != 0x80u) return 0;
+            i += 4u;
+        } else if (c >= 0xF1u && c <= 0xF3u) {
+            if (i + 3u >= n || (p[i + 1u] & 0xC0u) != 0x80u ||
+                (p[i + 2u] & 0xC0u) != 0x80u ||
+                (p[i + 3u] & 0xC0u) != 0x80u) return 0;
+            i += 4u;
+        } else if (c == 0xF4u) {
+            if (i + 3u >= n || p[i + 1u] < 0x80u || p[i + 1u] > 0x8Fu ||
+                (p[i + 2u] & 0xC0u) != 0x80u ||
+                (p[i + 3u] & 0xC0u) != 0x80u) return 0;
+            i += 4u;
+        } else {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -349,6 +422,116 @@ static MpValue bi_str(const MpCall *call)
     if (!nargs(call, 0, 1)) return mp_none();
     if (call->nargs == 0) return mp_str_new("", 0);
     return mp_to_str(call->args[0]);
+}
+
+static MpValue bi_bytes(const MpCall *call)
+{
+    MpValue arg, r;
+    MpStr *s;
+    const char *enc;
+    uint16_t enclen, i;
+    mp_int_t n;
+    int kind;
+
+    if (!nargs(call, 0, 2)) return mp_none();
+    if (call->nargs == 0) return mp_bytes_new(NULL, 0);
+    arg = call->args[0];
+
+    if (call->nargs == 2) {
+        if (arg.type != MP_STR || !arg.u.p) {
+            mp_error_set("bytes() expects str with encoding");
+            return mp_none();
+        }
+        if (!str_arg(call->args[1], &enc, &enclen)) {
+            mp_error_set("encoding must be str");
+            return mp_none();
+        }
+        kind = enc_kind(enc, enclen);
+        if (kind == 0) {
+            mp_error_set("unknown encoding");
+            return mp_none();
+        }
+        s = (MpStr *)arg.u.p;
+        if (kind == 2) {
+            for (i = 0; i < s->len; i++) {
+                if ((uint8_t)s->buf[i] >= 0x80u) {
+                    mp_exc_set(MP_EXC_VALUE_ERROR, 0, "ascii encode error");
+                    return mp_none();
+                }
+            }
+        }
+        return mp_bytes_new(s->buf, s->len);
+    }
+
+    if (arg.type == MP_BYTES) {
+        if (!arg.u.p) return mp_bytes_new(NULL, 0);
+        s = (MpStr *)arg.u.p;
+        return mp_bytes_new(s->buf, s->len);
+    }
+    if (arg.type == MP_STR) {
+        if (!arg.u.p) return mp_bytes_new(NULL, 0);
+        s = (MpStr *)arg.u.p;
+        return mp_bytes_new(s->buf, s->len);
+    }
+    if (arg.type == MP_INT || arg.type == MP_BOOL) {
+        n = arg.u.i;
+        if (n < 0) {
+            mp_exc_set(MP_EXC_VALUE_ERROR, 0, "negative count");
+            return mp_none();
+        }
+        if (n > 65535) {
+            mp_error_set("bytes too large");
+            return mp_none();
+        }
+        r = mp_bytes_new(NULL, (uint16_t)n);
+        if (r.type != MP_BYTES) {
+            if (!mp_error) mp_error_set(msg_out_of_memory);
+            return mp_none();
+        }
+        s = (MpStr *)r.u.p;
+        for (i = 0; i < (uint16_t)n; i++) s->buf[i] = '\0';
+        return r;
+    }
+
+    n = mp_seq_len(arg);
+    if (n < 0) {
+        mp_error_set(msg_object_is_not_iterable);
+        return mp_none();
+    }
+    if (n > 65535) {
+        mp_error_set("bytes too large");
+        return mp_none();
+    }
+    r = mp_bytes_new(NULL, (uint16_t)n);
+    if (r.type != MP_BYTES) {
+        if (!mp_error) mp_error_set(msg_out_of_memory);
+        return mp_none();
+    }
+    s = (MpStr *)r.u.p;
+    for (i = 0; i < (uint16_t)n; i++) {
+        MpValue it;
+        mp_int_t bv;
+        if (!mp_seq_get(arg, (mp_int_t)i, &it)) {
+            mp_release(r);
+            mp_error_set("iteration failed");
+            return mp_none();
+        }
+        if (it.type != MP_INT && it.type != MP_BOOL) {
+            mp_release(it);
+            mp_release(r);
+            mp_exc_set(MP_EXC_TYPE_ERROR, 0, "bytes() argument must be an int");
+            return mp_none();
+        }
+        bv = it.u.i;
+        mp_release(it);
+        if (bv < 0 || bv > 255) {
+            mp_release(r);
+            mp_exc_set(MP_EXC_VALUE_ERROR, 0, "bytes must be in range(0, 256)");
+            return mp_none();
+        }
+        s->buf[i] = (char)(uint8_t)bv;
+    }
+    return r;
 }
 
 static MpValue bi_repr(const MpCall *call)
@@ -1081,6 +1264,120 @@ static MpStr *self_str(const MpCall *c)
     return (MpStr *)c->self.u.p;
 }
 
+static MpStr *self_bytes(const MpCall *c)
+{
+    if (c->self.type != MP_BYTES || !c->self.u.p) {
+        mp_error_set("invalid bytes");
+        return NULL;
+    }
+    return (MpStr *)c->self.u.p;
+}
+
+static MpValue m_str_encode(const MpCall *call)
+{
+    MpStr *s = self_str(call);
+    const char *p;
+    uint16_t n, i;
+    int kind = 1;
+
+    if (!s) return mp_none();
+    if (!nargs(call, 0, 2)) return mp_none();
+    if (call->nargs >= 1 && call->args[0].type != MP_NONE) {
+        if (!str_arg(call->args[0], &p, &n)) {
+            mp_error_set("encode() argument must be str");
+            return mp_none();
+        }
+        kind = enc_kind(p, n);
+        if (kind == 0) {
+            mp_error_set("unknown encoding");
+            return mp_none();
+        }
+    }
+    if (call->nargs >= 2 && call->args[1].type != MP_NONE) {
+        if (!str_arg(call->args[1], &p, &n)) {
+            mp_error_set("encode() argument must be str");
+            return mp_none();
+        }
+    }
+    if (kind == 2) {
+        for (i = 0; i < s->len; i++) {
+            if ((uint8_t)s->buf[i] >= 0x80u) {
+                mp_exc_set(MP_EXC_VALUE_ERROR, 0, "ascii encode error");
+                return mp_none();
+            }
+        }
+    }
+    return mp_bytes_new(s->buf, s->len);
+}
+
+static MpValue m_bytes_decode(const MpCall *call)
+{
+    MpStr *s = self_bytes(call);
+    const char *p;
+    uint16_t n;
+    int kind = 1;
+
+    if (!s) return mp_none();
+    if (!nargs(call, 0, 2)) return mp_none();
+    if (call->nargs >= 1 && call->args[0].type != MP_NONE) {
+        if (!str_arg(call->args[0], &p, &n)) {
+            mp_error_set("decode() argument must be str");
+            return mp_none();
+        }
+        kind = enc_kind(p, n);
+        if (kind == 0) {
+            mp_error_set("unknown encoding");
+            return mp_none();
+        }
+    }
+    if (call->nargs >= 2 && call->args[1].type != MP_NONE) {
+        if (!str_arg(call->args[1], &p, &n)) {
+            mp_error_set("decode() argument must be str");
+            return mp_none();
+        }
+    }
+    if (kind == 1) {
+        if (!mp_utf8_valid((const uint8_t *)s->buf, s->len)) {
+            mp_exc_set(MP_EXC_VALUE_ERROR, 0, "invalid utf-8");
+            return mp_none();
+        }
+    } else {
+        uint16_t i;
+        for (i = 0; i < s->len; i++) {
+            if ((uint8_t)s->buf[i] >= 0x80u) {
+                mp_exc_set(MP_EXC_VALUE_ERROR, 0, "invalid ascii");
+                return mp_none();
+            }
+        }
+    }
+    return mp_str_new(s->buf, s->len);
+}
+
+static MpValue m_bytes_hex(const MpCall *call)
+{
+    MpStr *s = self_bytes(call);
+    const char *hex = "0123456789abcdef";
+    MpValue r;
+    MpStr *o;
+    uint16_t i;
+
+    if (!s) return mp_none();
+    if (!nargs(call, 0, 0)) return mp_none();
+    if (s->len > 32767u) {
+        mp_error_set("string too long");
+        return mp_none();
+    }
+    r = mp_str_alloc((uint16_t)(s->len * 2u));
+    if (r.type != MP_STR) return mp_none();
+    o = (MpStr *)r.u.p;
+    for (i = 0; i < s->len; i++) {
+        uint8_t b = (uint8_t)s->buf[i];
+        o->buf[i * 2u] = hex[(b >> 4) & 0x0Fu];
+        o->buf[i * 2u + 1u] = hex[b & 0x0Fu];
+    }
+    return r;
+}
+
 static int char_in_set(char ch, const char *set, uint16_t slen)
 {
     uint16_t i;
@@ -1641,6 +1938,9 @@ static const MpMethodEnt methods[] = {
     { "isdigit",   m_str_isdigit,     MP_STR },
     { "isalpha",   m_str_isalpha,     MP_STR },
     { "isspace",   m_str_isspace,     MP_STR },
+    { "encode",    m_str_encode,      MP_STR },
+    { "decode",    m_bytes_decode,    MP_BYTES },
+    { "hex",       m_bytes_hex,       MP_BYTES },
     { "get",       m_dict_get,        MP_DICT },
     { "keys",      m_dict_keys,       MP_DICT },
     { "values",    m_dict_values,     MP_DICT },
@@ -1659,6 +1959,11 @@ MpNativeFn mp_method_lookup(MpValue obj, const char *name)
         return obj.u.p ? mp_machine_method_lookup(((MpInstance *)obj.u.p)->cls, name)
                        : NULL;
     }
+#if MP_ENABLE_VFS
+    if (obj.type == MP_FILE) {
+        return mp_file_method(name);
+    }
+#endif
     n = (uint16_t)(sizeof(methods) / sizeof(methods[0]));
     for (i = 0; i < n; i++) {
         if (methods[i].type == obj.type && streq(methods[i].name, name)) {
@@ -1675,6 +1980,7 @@ static const MpModuleEnt builtins[] = {
     MP_ENT_NATIVE_("int",     bi_int),
     MP_ENT_NATIVE_("float",   bi_float),
     MP_ENT_NATIVE_("str",     bi_str),
+    MP_ENT_NATIVE_("bytes",   bi_bytes),
     MP_ENT_NATIVE_("repr",    bi_repr),
     MP_ENT_NATIVE_("bool",    bi_bool),
     MP_ENT_NATIVE_("type",    bi_type),
@@ -1701,6 +2007,9 @@ static const MpModuleEnt builtins[] = {
     MP_ENT_NATIVE_("reversed", bi_reversed),
     MP_ENT_NATIVE_("enumerate", bi_enumerate),
     MP_ENT_NATIVE_("zip",     bi_zip),
+#if MP_ENABLE_VFS
+    MP_ENT_NATIVE_("open",    mp_vfs_open),
+#endif
 };
 
 const MpNative *mp_native_lookup(const MpModuleEnt *ents, uint16_t count,

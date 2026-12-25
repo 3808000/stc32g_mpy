@@ -1,0 +1,16 @@
+mount True
+cwd0 True
+sep True
+list_root True
+list_default True
+list_dot True
+list_dir1 True
+cwd1 True
+list_sub True
+cwd2 True
+rel_read True
+cwd3 True
+cwd4 True
+cwd5 True
+abs_read True
+norm_read True

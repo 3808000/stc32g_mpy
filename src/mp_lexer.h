@@ -90,7 +90,11 @@ enum {
     TK_CARET,
     TK_TILDE,
     TK_LSHIFT,
-    TK_RSHIFT
+    TK_RSHIFT,
+
+    /* appended tokens (must stay after operators: op_tab encodes values) */
+    TK_BYTES,
+    TK_WITH
 };
 
 typedef struct MpTok {

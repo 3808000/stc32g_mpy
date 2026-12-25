@@ -1,0 +1,5 @@
+mount True
+chunked_write True True
+chunked_read True True True
+bin_seek True True
+append_span True True True

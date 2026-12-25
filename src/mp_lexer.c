@@ -8,7 +8,7 @@
 #include "mp_lexer.h"
 
 #define LEX_MAX_INDENT   32
-#define LEX_STRBUF_SIZE  512
+#define LEX_STRBUF_SIZE  1025   /* 1 KiB decoded upload chunk plus NUL */
 
 typedef struct {
     const char *p;
@@ -80,6 +80,13 @@ static uint8_t keyword_kind(const char *s, uint16_t len)
 {
     const char *p = kwtab;
     uint8_t k = TK_IF;
+
+    /* Appended keyword kept outside the TK_IF..TK_DEL token range so the
+     * numeric operator token values used by op_tab stay unchanged. */
+    if (len == 4u && s[0] == 'w' && s[1] == 'i' &&
+        s[2] == 't' && s[3] == 'h') {
+        return TK_WITH;
+    }
     while (k <= TK_DEL) {
         uint16_t i = 0;
         while (p[i] && i < len && p[i] == s[i]) i++;
@@ -250,7 +257,7 @@ static int esc_val(char c)
     }
 }
 
-static void scan_string(MpTok *t)
+static void scan_string(MpTok *t, uint8_t is_bytes)
 {
     char q = *lx.p;
     uint16_t out = 0;
@@ -277,9 +284,20 @@ static void scan_string(MpTok *t)
             char outch = 0;
             lx.p++;
             e = *lx.p;
-            if (e == 0 || e == '\n' || e == '\r') {
+            if (e == 0) {
                 lex_fail(t, msg_unterminated_string, startline);
                 return;
+            }
+            if (e == '\n' || e == '\r') {
+                /* escaped newline: line continuation, emits nothing */
+                if (e == '\r') {
+                    lx.p++;
+                    if (*lx.p == '\n') lx.p++;
+                } else {
+                    lx.p++;
+                }
+                lx.line++;
+                continue;
             }
             if (e == 'x') {
                 int h1 = hex_val(lx.p[1]);
@@ -290,6 +308,15 @@ static void scan_string(MpTok *t)
                 }
                 outch = (char)((h1 << 4) | h2);
                 lx.p += 3;
+            } else if (e >= '0' && e <= '7') {
+                uint16_t val = 0;
+                uint8_t nd = 0;
+                while (nd < 3u && *lx.p >= '0' && *lx.p <= '7') {
+                    val = (uint16_t)(val * 8u + (uint16_t)(*lx.p - '0'));
+                    lx.p++;
+                    nd++;
+                }
+                outch = (char)(val & 0xFFu);
             } else {
                 int v = esc_val(e);
                 if (v < 0) {
@@ -322,7 +349,7 @@ static void scan_string(MpTok *t)
     }
 
     lex_strbuf[out] = 0;
-    t->kind = TK_STR;
+    t->kind = is_bytes ? TK_BYTES : TK_STR;
     t->text = lex_strbuf;
     t->len = out;
     t->line = startline;
@@ -484,11 +511,17 @@ void mp_lex_next(MpTok *t)
                 return;
             }
             if (ch_alpha(c)) {
+                if ((c == 'b' || c == 'B') &&
+                    (lx.p[1] == '\'' || lx.p[1] == '"')) {
+                    lx.p++;
+                    scan_string(t, 1u);
+                    return;
+                }
                 scan_name(t);
                 return;
             }
             if (c == '\'' || c == '"') {
-                scan_string(t);
+                scan_string(t, 0u);
                 return;
             }
 

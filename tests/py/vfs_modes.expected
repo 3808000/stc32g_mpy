@@ -1,0 +1,13 @@
+mount True
+w_in False
+w_out True
+default True
+truncate True
+append True
+text_mode True
+xnew True
+x_exists 17 True
+missing 2 True True
+write_ro err
+read_wo err
+bad_mode err

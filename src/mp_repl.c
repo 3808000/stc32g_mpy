@@ -719,7 +719,7 @@ void mp_repl_init(void)
 
 void mp_repl_banner(void)
 {
-    repl_write("\r\nSTC32G144K246 MicroPython-compatible firmware v1.0\r\n"
+    repl_write("\r\nSTC32G144K246 MicroPython-compatible firmware v" MP_FIRMWARE_VERSION "\r\n"
                "Type Python statements, e.g. print('hello').\r\n");
     banner_shown = 1;
 }

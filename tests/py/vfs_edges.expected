@@ -1,0 +1,24 @@
+mount True
+cwd_rename True
+cwd_rel True
+cwd_abs True
+open_notdir 20
+mkdir_notdir 20
+stat_notdir 20
+listdir_file 20
+rmdir_cwd 16
+rmdir_cwd_abs 16
+cwd_still True
+write_busy 16
+append_busy 16
+read_while_write 16
+lock_data True
+readers_ok True True
+write_while_read 16
+write_while_one_reader 16
+with_missing 2 False
+with_bad False
+with_closed False True
+ref_still_busy 16
+ref_reopen True
+local_release True

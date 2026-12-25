@@ -1,0 +1,7 @@
+mount True
+tell0 0
+tell4 0123 4
+seek2 23 4
+seekend 789 10
+seekcur 34 5
+negseek err

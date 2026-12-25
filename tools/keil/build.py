@@ -250,7 +250,7 @@ def eeprom_reserve(backend, sectors):
     return max(MIN_EEPROM, sectors * 512 if backend == 2 else 0)
 
 
-def link_firmware(l251, env, outdir, flash_base):
+def link_firmware(l251, env, outdir, flash_base, bank_gap=1):
     omf = os.path.join(outdir, "firmware.omf")
     mapf = os.path.join(outdir, "firmware.map")
     remove_file(omf)
@@ -261,7 +261,12 @@ def link_firmware(l251, env, outdir, flash_base):
     objargs = []
     for i, o in enumerate(objs):
         objargs.append(os.path.basename(o) + ("," if i + 1 < len(objs) else ""))
-    mem_range = "0x%06X-0xFFFFFF" % flash_base
+    # L251 can report L138 or mis-encode a short branch if a function
+    # straddles a 64 KiB bank. Keep the bank ranges distinct.
+    mem_range = ", ".join(
+        "0x%06X-0x%06X" % (max(bank, flash_base),
+                             FLASH_END if bank == 0xFF0000 else bank + 0xFFFF - bank_gap)
+        for bank in range(flash_base & ~0xFFFF, FLASH_END + 1, 0x10000))
     args = [l251] + objargs + [
         "TO", "firmware.omf", "PRINT(firmware.map)", "CASE",
         # Interpreter recursion and indirect native calls defeat overlay analysis.
@@ -281,6 +286,15 @@ def link_firmware(l251, env, outdir, flash_base):
         remove_file(omf)
         remove_file(mapf)
         raise SystemExit("L251 produced no firmware.omf/.map")
+    # Packed INSEG routines can overrun the one-byte gap during relaxation.
+    # Retry with more room, and never export an out-of-class image.
+    with open(mapf, encoding="gb18030", errors="replace") as f:
+        map_text = f.read()
+    if "*** WARNING L29:" in map_text:
+        if bank_gap == 1:
+            print("L251 L29: retrying with 256-byte bank gaps")
+            return link_firmware(l251, env, outdir, flash_base, 256)
+        raise SystemExit("L251 placed a segment outside its class area; see firmware.map")
     return txt
 
 
@@ -419,12 +433,18 @@ def main():
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--fs", choices=("internal", "w25qxx", "none"),
                     help="override MP_FS_BACKEND from mpy_config.h")
+    ap.add_argument("--fs-probe", action="store_true",
+                    help="build a read-only internal EEPROM probe in build-keil/probe (no main.py)")
     ap.add_argument("--optimize", choices=("speed", "size"), default="size",
                     help="C251 optimization goal (default: size)")
     ap.add_argument("--print-code-base", action="store_true",
                     help="print the firmware start address for the SDCC linker and exit")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
+    if args.fs_probe:
+        if args.fs not in (None, "internal") or args.clean:
+            ap.error("--fs-probe requires internal EEPROM and cannot be combined with --clean")
+        args.fs = "internal"
     cfg_backend, sectors = read_config()
     backend = FS_BACKENDS[args.fs] if args.fs else cfg_backend
     reserve = eeprom_reserve(backend, sectors)
@@ -435,14 +455,15 @@ def main():
 
     if args.clean and os.path.isdir(BUILD):
         shutil.rmtree(BUILD)
-    os.makedirs(OUT, exist_ok=True)
+    out = os.path.join(BUILD, "probe") if args.fs_probe else OUT
+    os.makedirs(out, exist_ok=True)
     env = make_temp_env()
 
     suffix = FS_SUFFIX.get(args.fs, "")
     if suffix:
         work = os.path.join(BUILD, "out-" + args.fs)  # out-w25qxx / out-none
     else:
-        work = OUT
+        work = out
     os.makedirs(work, exist_ok=True)
 
     name = next(k for k, v in FS_BACKENDS.items() if v == backend)
@@ -472,10 +493,13 @@ def main():
     if suffix:
         # Drop only this variant's previous copies, never firmware.* (internal).
         for ext in (".hex", ".bin", ".map", ".omf"):
-            remove_file(os.path.join(OUT, "firmware" + suffix + ext))
+            remove_file(os.path.join(out, "firmware" + suffix + ext))
 
     defines = []
-    if args.fs:
+    if args.fs_probe:
+        print("Read-only EEPROM probe. ISP download may still erase EEPROM.")
+        defines.append("DEFINE(MP_FS_BACKEND=2,MP_FS_PROBE=1)")
+    elif args.fs:
         defines.append("DEFINE(MP_FS_BACKEND=%d)" % backend)
 
     srcs = collect_sources()
@@ -526,7 +550,7 @@ def main():
             src = os.path.join(work, "FIRMWARE.OMF")
         if not os.path.isfile(src):
             raise SystemExit("missing build product: " + src)
-        dst = os.path.join(OUT, "firmware" + suffix + ext)
+        dst = os.path.join(out, "firmware" + suffix + ext)
         if os.path.abspath(src) != os.path.abspath(dst):
             shutil.copy2(src, dst)
 
@@ -537,9 +561,9 @@ def main():
           % (len(mem), len(data), lo, hi))
     if suffix:
         print("outputs in %s: firmware%s.hex/.bin/.map/.omf"
-              % (OUT, suffix))
+              % (out, suffix))
     else:
-        print("outputs in", OUT)
+        print("outputs in", out)
     return 0
 
 

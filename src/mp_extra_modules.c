@@ -8,6 +8,7 @@
  */
 #include "mpy.h"
 #include "mp_hal.h"
+#include "mp_vfs.h"
 
 
 #define ARR_LEN(a) ((uint16_t)(sizeof(a) / sizeof((a)[0])))
@@ -150,7 +151,7 @@ const MpModule mp_module_time =
 /* ------------------------------------------------------------------------- */
 static const MpModuleAttr sys_attrs[] = {
     MP_ENT_STR_("platform",       "stc32g144k246"),
-    MP_ENT_STR_("version",        "1.0.0; STC32G MicroPython-compatible"),
+    MP_ENT_STR_("version",        MP_FIRMWARE_VERSION "; STC32G MicroPython-compatible"),
     MP_ENT_STR_("implementation", "stc32g-mpy"),
     MP_ENT_STR_("byteorder",      "big"),
 };
@@ -569,8 +570,9 @@ const MpModule mp_module_gc =
 
 #if MP_ENABLE_OS
 /* ------------------------------------------------------------------------- */
-/* os (thin wrapper over fs + fixed platform strings)                        */
+/* os                                                                        */
 /* ------------------------------------------------------------------------- */
+#if !MP_ENABLE_VFS
 static MpValue os_call_fs(const char *name, const MpCall *call)
 {
     const MpNative *fn = mp_native_lookup(mp_module_fs.ents, mp_module_fs.nents, name);
@@ -578,10 +580,12 @@ static MpValue os_call_fs(const char *name, const MpCall *call)
     return mp_none();
 }
 
+#endif
+
 static MpValue os_uname(const MpCall *call)
 {
     static const char *const parts[5] = {
-        "stc32g", "stc32g144k246", "1.0.0",
+        "stc32g", "stc32g144k246", MP_FIRMWARE_VERSION,
         "stc32g-mpy", "STC32G144K246"
     };
     MpValue tv;
@@ -603,6 +607,7 @@ static MpValue os_uname(const MpCall *call)
     return tv;
 }
 
+#if !MP_ENABLE_VFS
 static MpValue os_listdir(const MpCall *call)
 {
     MpValue r = os_call_fs("list", call);
@@ -625,16 +630,33 @@ static MpValue os_getcwd(const MpCall *call)
     return mp_str_cstr("/");
 }
 
+#endif
+
 static const MpModuleAttr os_attrs[] = {
     MP_ENT_STR_("sep", "/"),
 };
 
 static const MpModuleEnt os_ents[] = {
     MP_ENT_NATIVE_("uname",   os_uname),
+#if MP_ENABLE_VFS
+    MP_ENT_NATIVE_("listdir",  mp_os_listdir),
+    MP_ENT_NATIVE_("ilistdir", mp_os_ilistdir),
+    MP_ENT_NATIVE_("stat",     mp_os_stat),
+    MP_ENT_NATIVE_("statvfs",  mp_os_statvfs),
+    MP_ENT_NATIVE_("getcwd",   mp_os_getcwd),
+    MP_ENT_NATIVE_("chdir",    mp_os_chdir),
+    MP_ENT_NATIVE_("mkdir",    mp_os_mkdir),
+    MP_ENT_NATIVE_("rmdir",    mp_os_rmdir),
+    MP_ENT_NATIVE_("rename",   mp_os_rename),
+    MP_ENT_NATIVE_("remove",   mp_os_remove),
+    MP_ENT_NATIVE_("unlink",   mp_os_remove),
+    MP_ENT_NATIVE_("sync",     mp_os_sync),
+#else
     MP_ENT_NATIVE_("listdir", os_listdir),
     MP_ENT_NATIVE_("remove",  os_remove),
     MP_ENT_NATIVE_("unlink",  os_remove),
     MP_ENT_NATIVE_("getcwd",  os_getcwd),
+#endif
 };
 
 const MpModule mp_module_os =

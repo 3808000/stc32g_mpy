@@ -6,6 +6,7 @@
  */
 #include "mpy.h"
 #include "mp_ast.h"
+#include "mp_vfs.h"
 
 #if defined(__C251__)
 #pragma FUNCTIONS (reentrant)   /* evaluator recurses / re-enters via callbacks */
@@ -199,7 +200,7 @@ static float val_float(MpValue v)
 
 static int is_expr_kind(uint8_t k)
 {
-    return k >= N_INT && k <= N_TERNARY;
+    return (k >= N_INT && k <= N_TERNARY) || k == N_BYTES;
 }
 
 static void rel_vals(MpValue *v, uint16_t n)
@@ -284,7 +285,7 @@ static int var_get(const char *name, MpValue *out)
     if (mp_builtin_get(name, out)) {
         return 1;
     }
-    if (mp_exc_lookup(name) != MP_EXC_NONE) {
+    if (mp_exc_lookup(name) != MP_EXC_NONE || str_eq(name, "OSError")) {
         *out = mp_str_cstr(name);
         return 1;
     }
@@ -420,6 +421,26 @@ static void do_getattr(MpValue obj, const char *name, MpNode *ctx,
         set_none(out);
         return;
     }
+    if (obj.type == MP_OSERROR) {
+        if (mp_oserror_attr(obj, name, out)) {
+            if (mp_error) {
+                note_line(ctx ? ctx->line : 0u);
+                set_none(out);
+            }
+            return;
+        }
+    }
+#if MP_ENABLE_VFS
+    if (obj.type == MP_FILE) {
+        if (mp_file_attr(obj, name, out)) {
+            if (mp_error) {
+                note_line(ctx ? ctx->line : 0u);
+                set_none(out);
+            }
+            return;
+        }
+    }
+#endif
     {
         MpNativeFn fn = mp_method_lookup(obj, name);
         if (fn != NULL) {
@@ -466,6 +487,7 @@ static void str_concat(MpValue a, MpValue b, MpValue *out)
     }
     *out = mp_str_alloc((uint16_t)total);
     if (out->type != MP_STR) return;
+    out->type = ((MpStr *)out->u.p)->h.type = a.type;
     buf = ((MpStr *)out->u.p)->buf;
     for (i = 0; i < sa->len; i++) {
         buf[i] = sa->buf[i];
@@ -606,8 +628,9 @@ static void seq_repeat(MpValue seq, mp_int_t n, MpValue *out)
         return;
     }
     if (n <= 0 || len == 0) {
-        if (seq.type == MP_STR) {
+        if (seq.type == MP_STR || seq.type == MP_BYTES) {
             *out = mp_str_new("", 0);
+            if (out->type == MP_STR) out->type = ((MpStr *)out->u.p)->h.type = seq.type;
         } else if (seq.type == MP_TUPLE) {
             *out = mp_tuple_new(0);
         } else {
@@ -621,11 +644,12 @@ static void seq_repeat(MpValue seq, mp_int_t n, MpValue *out)
         return;
     }
     total = len * n;
-    if (seq.type == MP_STR) {
+    if (seq.type == MP_STR || seq.type == MP_BYTES) {
         MpStr *s = (MpStr *)seq.u.p;
         char *buf;
         *out = mp_str_alloc((uint16_t)total);
         if (out->type != MP_STR) return;
+        out->type = ((MpStr *)out->u.p)->h.type = seq.type;
         buf = ((MpStr *)out->u.p)->buf;
         k = 0;
         while (n-- > 0) {
@@ -683,7 +707,7 @@ static void binary_op(uint8_t op, MpValue a, MpValue b, MpValue *out)
             }
             return;
         }
-        if (a.type == MP_STR && b.type == MP_STR) {
+        if ((a.type == MP_STR || a.type == MP_BYTES) && a.type == b.type) {
             str_concat(a, b, out);
             return;
         }
@@ -719,12 +743,12 @@ static void binary_op(uint8_t op, MpValue a, MpValue b, MpValue *out)
             }
             return;
         }
-        if ((a.type == MP_STR || a.type == MP_LIST || a.type == MP_TUPLE) &&
+        if ((a.type == MP_STR || a.type == MP_BYTES || a.type == MP_LIST || a.type == MP_TUPLE) &&
             is_intlike(b.type)) {
             seq_repeat(a, b.u.i, out);
             return;
         }
-        if ((b.type == MP_STR || b.type == MP_LIST || b.type == MP_TUPLE) &&
+        if ((b.type == MP_STR || b.type == MP_BYTES || b.type == MP_LIST || b.type == MP_TUPLE) &&
             is_intlike(a.type)) {
             seq_repeat(b, a.u.i, out);
             return;
@@ -904,37 +928,35 @@ static void binary_op(uint8_t op, MpValue a, MpValue b, MpValue *out)
 /* Comparison / membership / identity                                        */
 /* ------------------------------------------------------------------------- */
 
-static int str_find_sub(const char *hay, uint16_t hlen,
+static int str_contains(const char *hay, uint16_t hlen,
                         const char *needle, uint16_t nlen)
 {
     uint16_t i, j;
-    if (nlen == 0u) {
-        return 0;
+    if (nlen == 0u) return 1;
+    if (nlen > hlen) return 0;
+    for (i = 0; i <= hlen - nlen; i++) {
+        for (j = 0; j < nlen && hay[i + j] == needle[j]; j++) {}
+        if (j == nlen) return 1;
     }
-    if (nlen > hlen) {
-        return -1;
-    }
-    for (i = 0; i + nlen <= hlen; i++) {
-        j = 0;
-        while (j < nlen && hay[i + j] == needle[j]) {
-            j++;
-        }
-        if (j == nlen) {
-            return (int)i;
-        }
-    }
-    return -1;
+    return 0;
 }
 
 static int contains_value(MpValue container, MpValue item)
 {
-    if (container.type == MP_STR && item.type == MP_STR) {
+    if (container.type == MP_BYTES && is_intlike(item.type)) {
         MpStr *s = (MpStr *)container.u.p;
-        MpStr *n = (MpStr *)item.u.p;
-        if (s == NULL || n == NULL) {
+        char b = (char)item.u.i;
+        if (item.u.i < 0 || item.u.i > 255) {
+            mp_exc_set(MP_EXC_VALUE_ERROR, 0, "byte out of range");
             return 0;
         }
-        return str_find_sub(s->buf, s->len, n->buf, n->len) >= 0;
+        return str_contains(s->buf, s->len, &b, 1u);
+    }
+    if ((container.type == MP_STR || container.type == MP_BYTES) &&
+        item.type == container.type) {
+        MpStr *s = (MpStr *)container.u.p;
+        MpStr *n = (MpStr *)item.u.p;
+        return str_contains(s->buf, s->len, n->buf, n->len);
     }
     if (container.type == MP_LIST || container.type == MP_TUPLE) {
         mp_int_t len = mp_seq_len(container);
@@ -1064,7 +1086,7 @@ static void do_getitem(MpValue obj, MpValue idx, MpNode *ctx, MpValue *out)
         return;
     }
     if (obj.type == MP_LIST || obj.type == MP_TUPLE ||
-        obj.type == MP_STR || obj.type == MP_RANGE) {
+        obj.type == MP_STR || obj.type == MP_BYTES || obj.type == MP_RANGE) {
         if (!is_intlike(idx.type)) {
             mp_error_set("indices must be integers");
             note_line(ctx ? ctx->line : 0u);
@@ -1594,13 +1616,14 @@ static int slice_bound(MpNode *e, mp_int_t *out, int *present)
 
 static void do_slice(MpValue obj, MpNode *n, MpValue *out)
 {
-    mp_int_t len = mp_seq_len(obj);
+    mp_int_t len;
     mp_int_t start = 0, stop = 0, step = 1;
     mp_int_t count = 0, k, pos;
     int has_start = 0, has_stop = 0, has_step = 0;
 
+    len = mp_seq_len(obj);
     if (len < 0 || !(obj.type == MP_STR || obj.type == MP_LIST ||
-                     obj.type == MP_TUPLE)) {
+                     obj.type == MP_BYTES || obj.type == MP_TUPLE)) {
         mp_error_set(msg_object_is_not_sliceable);
         note_line(n->line);
         set_none(out);
@@ -1653,11 +1676,12 @@ static void do_slice(MpValue obj, MpNode *n, MpValue *out)
         }
         count = (start > stop) ? 1 + (stop - start + 1) / step : 0;
     }
-    if (obj.type == MP_STR) {
+    if (obj.type == MP_STR || obj.type == MP_BYTES) {
         MpStr *s = (MpStr *)obj.u.p;
         char *buf;
         *out = mp_str_alloc((uint16_t)count);
         if (out->type != MP_STR) return;
+        out->type = ((MpStr *)out->u.p)->h.type = obj.type;
         buf = ((MpStr *)out->u.p)->buf;
         for (k = 0, pos = start; k < count; k++, pos = (mp_int_t)((mp_uint_t)pos + (mp_uint_t)step)) {
             buf[k] = s->buf[pos];
@@ -1724,6 +1748,13 @@ static void eval_expr_inner(MpNode *n, MpValue *out)
         return;
     case N_STR:
         *out = mp_str_new(n->value.s, n->slen);
+        return;
+    case N_BYTES:
+        *out = mp_bytes_new(n->value.s, n->slen);
+        if (out->type != MP_BYTES && !mp_error) {
+            mp_error_set(msg_out_of_memory);
+            set_none(out);
+        }
         return;
 
     case N_NAME:
@@ -2153,6 +2184,12 @@ static int exc_matches(MpValue spec, uint8_t exc_type)
         if (str_eq(s->buf, "Exception")) {
             return exc_type != MP_EXC_KEYBOARD_INTERRUPT;
         }
+        if (str_eq(s->buf, "OSError") || str_eq(s->buf, "IOError")) {
+            return exc_type == MP_EXC_OS_ERROR;
+        }
+        if (exc_type == MP_EXC_OS_ERROR) {
+            return 0;
+        }
         if (str_eq(s->buf, mp_exc_name(exc_type))) {
             return 1;
         }
@@ -2240,6 +2277,12 @@ static int exec_try(MpNode *n, EvalFrame *f)
                         st = ST_ERR;
                         aborted = 1;
                         break;
+                    }
+                    if (pend.type == MP_EXC_OS_ERROR) {
+                        ev.type = MP_OSERROR;
+                        if (ev.u.p != NULL) {
+                            ((MpObj *)ev.u.p)->type = MP_OSERROR;
+                        }
                     }
                     if (var_set(h->name, ev) != 0) {
                         relp(&ev);
@@ -2360,6 +2403,27 @@ static int exec_stmt(MpNode *n, EvalFrame *f)
     case N_TRY:
         return exec_try(n, f);
 
+    case N_WITH: {
+        MpValue mgr;
+        eval_expr(n->a, &mgr);
+        st = ST_ERR;
+#if MP_ENABLE_VFS
+        if (!mp_error && mgr.type == MP_FILE) {
+            if (!mp_file_enter(mgr) && (!n->name || var_set(n->name, mgr) == 0))
+                st = exec_list(n->b, f);
+            /* Writes are synchronous. Close only releases the slot and
+             * cannot overwrite a pending exception or control transfer. */
+            mp_file_close(mgr);
+        } else
+#endif
+        if (!mp_error) {
+            mp_exc_set(MP_EXC_TYPE_ERROR, n->line, "object is not a context manager");
+        }
+        if (mp_error) note_line(n->line);
+        relp(&mgr);
+        return mp_error ? ST_ERR : st;
+    }
+
     case N_RAISE: {
         MpValue ev;
 
@@ -2378,7 +2442,10 @@ static int exec_stmt(MpNode *n, EvalFrame *f)
             relp(&ev);
             return ST_ERR;
         }
-        if (ev.type == MP_STR && ev.u.p != NULL) {
+        if (ev.type == MP_OSERROR) {
+            mp_exc_set(MP_EXC_OS_ERROR, n->line, ((MpStr *)ev.u.p)->buf);
+            relp(&ev);
+        } else if (ev.type == MP_STR && ev.u.p != NULL) {
             MpStr *s = (MpStr *)ev.u.p;
             uint8_t et = mp_exc_lookup(s->buf);
             if (et != MP_EXC_NONE && n->a->kind != N_STR) {
@@ -2515,19 +2582,31 @@ static int exec_stmt(MpNode *n, EvalFrame *f)
             return ST_ERR;
         }
         len = mp_seq_len(iterable);
-        if (len < 0) {
+        if (len < 0 && iterable.type != MP_FILE) {
             relp(&iterable);
             mp_error_set(msg_object_is_not_iterable);
             note_line(n->line);
             return ST_ERR;
         }
         st = ST_OK;
-        for (i = 0; i < len; i++) {
+        for (i = 0; i < len || iterable.type == MP_FILE; i++) {
             MpValue item;
             if (check_interrupt(n->line)) {
                 st = ST_ERR;
                 break;
             }
+#if MP_ENABLE_VFS
+            if (iterable.type == MP_FILE) {
+                item = mp_file_next(iterable);
+                if (mp_error) {
+                    note_line(n->line);
+                    relp(&item);
+                    st = ST_ERR;
+                    break;
+                }
+                if (item.type == MP_NONE) break;
+            } else
+#endif
             if (!mp_seq_get(iterable, i, &item)) {
                 mp_error_set("iteration failed");
                 note_line(n->line);
@@ -2823,6 +2902,9 @@ void mp_init(void)
 {
     mp_heap_init();
     mp_arena_reset();
+#if MP_ENABLE_VFS
+    mp_vfs_reset();
+#endif
     mp_globals_init();
     mp_builtins_init();
     mp_error_clear();

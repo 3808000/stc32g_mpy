@@ -84,7 +84,11 @@ enum {
     N_DEL,
 
     /* internal */
-    N_KWARG
+    N_KWARG,
+
+    /* extensions (kept last so existing node kind values stay stable) */
+    N_BYTES,
+    N_WITH
 };
 
 /*
@@ -108,7 +112,8 @@ enum {
     MP_EXC_IMPORT_ERROR,
     MP_EXC_MEMORY_ERROR,
     MP_EXC_OVERFLOW_ERROR,
-    MP_EXC_KEYBOARD_INTERRUPT
+    MP_EXC_KEYBOARD_INTERRUPT,
+    MP_EXC_OS_ERROR
 };
 
 extern uint8_t mp_exc_type;
@@ -135,6 +140,7 @@ int         mp_global_del(const char *name);
  *   N_INT/N_BOOL   : value.i
  *   N_FLOAT        : value.f
  *   N_STR          : value.s (NUL-terminated), slen
+ *   N_BYTES        : value.s (raw bytes, may contain NUL), slen
  *   N_NAME         : name
  *   N_LIST/N_TUPLE : a = linked list of element expressions (via next)
  *   N_DICT         : a = linked list of alternating key/value expressions:
@@ -181,6 +187,8 @@ int         mp_global_del(const char *name);
  *   N_ASSERT       : a = condition expression, b = message expression or NULL
  *   N_DEL          : a = target expression (N_NAME, N_SUB, N_ATTR, N_TUPLE
  *                    or N_LIST for 'del a, b' / nested targets)
+ *   N_WITH         : a = context manager expression, name = optional 'as'
+ *                    binding, b = body
  */
 typedef struct MpNode {
     uint8_t          kind;

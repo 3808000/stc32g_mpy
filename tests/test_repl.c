@@ -13,6 +13,7 @@
 #include "mp_ast.h"
 #include "mp_hal.h"
 #include "mp_repl.h"
+#include "../firmware/hal_isp.h"
 
 /* ------------------------------------------------------------------------- */
 /* Capture output                                                            */
@@ -357,16 +358,33 @@ MpValue mp_repl_source(const char *src)
     return mk_none();
 }
 
-/* Tests                                                                     */
-/* ------------------------------------------------------------------------- */
+static void check_isp(uint8_t *state, const char *bytes, int expected)
+{
+    int requests = 0;
+    while (*bytes) requests += hal_isp_feed(state, (uint8_t)*bytes++);
+    checks++;
+    if (requests != expected) {
+        fprintf(stderr, "FAIL: ISP detection, expected %d got %d\n", expected, requests);
+        failures++;
+    }
+}
+
 int main(void)
 {
+    uint8_t isp = 0;
+    check_isp(&isp, "@@STC", 0);
+    check_isp(&isp, "ISP#", 1);
+    check_isp(&isp, "\x01w(b'@STCISP#')\x04", 0);
+    check_isp(&isp, "\x05" "A\x01w(b'@STC", 0);
+    check_isp(&isp, "ISP#')\x04\x03@STCISP#", 0);
+    check_isp(&isp, "\x02@STCISP#", 1);
+
     /* Banner. */
     mp_repl_init();
     out_reset();
     mp_repl_banner();
     check_exact("banner",
-        "\r\nSTC32G144K246 MicroPython-compatible firmware v1.0\r\n"
+        "\r\nSTC32G144K246 MicroPython-compatible firmware v" MP_FIRMWARE_VERSION "\r\n"
         "Type Python statements, e.g. print('hello').\r\n");
 
     /* 1) Friendly: print("hi") is an expression returning None. */
@@ -488,7 +506,7 @@ int main(void)
     check_int("ctrl-d soft reset count", g_soft_resets, 1);
     check_contains("ctrl-d soft reboot text", "\r\nsoft reboot\r\n");
     check_contains("ctrl-d banner",
-        "STC32G144K246 MicroPython-compatible firmware v1.0\r\n"
+        "STC32G144K246 MicroPython-compatible firmware v" MP_FIRMWARE_VERSION "\r\n"
         "Type Python statements, e.g. print('hello').\r\n>>> ");
 
     /* Friendly block mode. */

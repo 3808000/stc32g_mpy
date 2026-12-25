@@ -164,6 +164,18 @@ static MpNode *parse_atom(void)
         return n;
     }
 
+    case TK_BYTES: {
+        uint16_t len = cur.len;
+        char *s = dup_tok(&cur);
+        if (!s) return 0;
+        n = node_new(N_BYTES, line);
+        if (!n) return 0;
+        n->value.s = s;
+        n->slen = len;
+        advance();
+        return n;
+    }
+
     case TK_NAME: {
         char *s = dup_tok(&cur);
         if (!s) return 0;
@@ -1415,6 +1427,38 @@ static MpNode *parse_try(void)
     return root;
 }
 
+static MpNode *parse_with(void)
+{
+    uint16_t line = cur.line;
+    MpNode *ctx;
+    MpNode *body;
+    MpNode *n;
+    char *bind = 0;
+
+    advance(); /* 'with' */
+    ctx = parse_expr();
+    if (!ctx) return 0;
+    if (cur.kind == TK_AS) {
+        advance();
+        if (cur.kind != TK_NAME) {
+            set_err(cur.line, "expected name");
+            return 0;
+        }
+        bind = dup_tok(&cur);
+        if (!bind) return 0;
+        advance();
+    }
+    if (!expect_kind(TK_COLON, "expected ':'")) return 0;
+    body = parse_suite();
+    if (!body) return 0;
+    n = node_new(N_WITH, line);
+    if (!n) return 0;
+    n->a = ctx;
+    n->b = body;
+    n->name = bind;
+    return n;
+}
+
 static MpNode *parse_statement(void)
 {
     MpNode *r;
@@ -1431,6 +1475,7 @@ static MpNode *parse_statement(void)
     else if (cur.kind == TK_FOR) r = parse_for();
     else if (cur.kind == TK_DEF) r = parse_def();
     else if (cur.kind == TK_TRY) r = parse_try();
+    else if (cur.kind == TK_WITH) r = parse_with();
     else r = parse_simple_stmt_line();
     stmt_depth--;
     return r;

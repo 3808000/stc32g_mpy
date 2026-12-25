@@ -1,0 +1,9 @@
+mount True
+empty_text True
+empty_bin True
+unit 256 0 127 255 True
+pattern 5120 True True True
+boundaries [True, True, True, True, True, True]
+trunc_short True
+update True
+nul_span True True True True

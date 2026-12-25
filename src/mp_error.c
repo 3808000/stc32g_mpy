@@ -13,6 +13,7 @@
  */
 #include "mpy.h"
 #include "mp_ast.h"
+#include "mp_vfs.h"
 
 #define MP_MESSAGE(symbol, text) const char symbol[] = text;
 #include "mp_messages.def"
@@ -113,7 +114,9 @@ static const ExcNameEnt exc_names[] = {
     { "ImportError",        MP_EXC_IMPORT_ERROR },
     { "MemoryError",        MP_EXC_MEMORY_ERROR },
     { "OverflowError",      MP_EXC_OVERFLOW_ERROR },
-    { "KeyboardInterrupt",  MP_EXC_KEYBOARD_INTERRUPT }
+    { "KeyboardInterrupt",  MP_EXC_KEYBOARD_INTERRUPT },
+    { "OSError",            MP_EXC_OS_ERROR },
+    { "IOError",            MP_EXC_OS_ERROR }
 };
 
 uint8_t mp_exc_lookup(const char *name)
@@ -414,6 +417,62 @@ void mp_exc_set(uint8_t type, uint16_t line, const char *msg)
     mp_error_msg[i] = '\0';
     mp_error_line = line;
     mp_error = 1;
+}
+
+#if MP_ENABLE_VFS
+/* Include the symbolic name for host tools that translate remote OSErrors. */
+MpValue mp_os_error(int err)
+{
+    const char *msg;
+    switch (err) {
+    case 2:  msg = "[Errno 2] ENOENT"; break;
+    case 9:  msg = "[Errno 9] EBADF"; break;
+    case 12: msg = "[Errno 12] ENOMEM"; break;
+    case 13: msg = "[Errno 13] EACCES"; break;
+    case 16: msg = "[Errno 16] EBUSY"; break;
+    case 17: msg = "[Errno 17] EEXIST"; break;
+    case 20: msg = "[Errno 20] ENOTDIR"; break;
+    case 21: msg = "[Errno 21] EISDIR"; break;
+    case 22: msg = "[Errno 22] EINVAL"; break;
+    case 24: msg = "[Errno 24] EMFILE"; break;
+    case 27: msg = "[Errno 27] EFBIG"; break;
+    case 28: msg = "[Errno 28] ENOSPC"; break;
+    case 30: msg = "[Errno 30] EROFS"; break;
+    case 36: msg = "[Errno 36] ENAMETOOLONG"; break;
+    case 39: msg = "[Errno 39] ENOTEMPTY"; break;
+    default: msg = "[Errno 5] EIO"; break;
+    }
+    mp_exc_set(MP_EXC_OS_ERROR, 0u, msg);
+    return mp_none();
+}
+#endif
+
+/* The handler owns an immutable copy of the exception text. Extract its
+ * errno from that copy, so nested handlers cannot overwrite an earlier e. */
+int mp_oserror_attr(MpValue v, const char *name, MpValue *out)
+{
+    const char *p = ((MpStr *)v.u.p)->buf;
+    mp_int_t err = 0;
+    uint8_t numeric, prefix = str_starts(p, "[Errno ");
+    if (prefix) p += 7;
+    numeric = *p >= '0' && *p <= '9';
+    while (*p >= '0' && *p <= '9' && err < 1000000L) {
+        err = err * 10L + (*p++ - '0');
+    }
+    if (*p != (prefix ? ']' : '\0')) numeric = 0;
+    if (str_same(name, "errno")) {
+        if (numeric) *out = mp_int(err);
+        else *out = mp_none();
+    } else if (str_same(name, "args")) {
+        uint16_t count = ((MpStr *)v.u.p)->len ? 1u : 0u;
+        *out = mp_tuple_new(count);
+        if (count && out->type == MP_TUPLE) {
+            MpTuple *tp = (MpTuple *)out->u.p;
+            if (numeric) tp->items[0] = mp_int(err);
+            else tp->items[0] = mp_str_cstr(((MpStr *)v.u.p)->buf);
+        }
+    } else return 0;
+    return 1;
 }
 
 /* Restore a previously snapshotted exception (bare raise / pending

@@ -29,7 +29,7 @@ REPL，兼容 MicroPython raw REPL 协议，可用 `mpremote` 在 PC 上直接�
 - **内建函数**：`print`（`sep`/`end`）、`len`、`range`、`int`（支持 `int(s, base)`，`base=0`
   自动识别 `0x/0b/0o`）、`float`、`str`、`repr`、`bool`、`type`、`abs`、`list`、`tuple`、
   `dict`、`min`、`max`、`sum`、`any`、`all`、`round`（可选 ndigits）、`chr`、`ord`、`hex`、`bin`、
-  `oct`、`sorted`（`reverse=`）、`reversed`、`enumerate`、`zip`、`eval`、`exec`
+  `oct`、`sorted`（`reverse=`）、`reversed`、`enumerate`、`zip`、`eval`、`exec`、`bytes`、`open`（启用 VFS 时）
 - **方法**：`list`（`append/pop/clear/insert/remove/index/count/reverse/extend/sort`；
   `extend` 支持自扩展 `a.extend(a)`）、`tuple`（`index/count`）、`str`（`upper/lower/
   strip/lstrip/rstrip`（可选 chars）、`find/rfind/index`（可选 start/end）、`count`、
@@ -42,13 +42,13 @@ REPL，兼容 MicroPython raw REPL 协议，可用 `mpremote` 在 PC 上直接�
     `ticks_add`、`ticks_diff`、`time`
   - `sys`：`platform`、`version`、`implementation`、`byteorder`
   - `fs`：持久文件系统，编译期可选 **内部 Flash/EEPROM**（默认，无需外围芯片）或外接
-    **W25Qxx（最低 W25Q16）**；支持 `main.py` 上电自启动；16 个文件槽、文件名 ≤23 字符、
+    **W25Qxx（最低 W25Q16）**；支持 `main.py` 上电自启动；16 个文件与目录共享槽位、存储名 ≤23 字节、
     删除释放槽位、非空白未知介质拒绝挂载且不会误格式化
   - `math`：`pi`、`e`、`sqrt`、`fabs`、`floor`、`ceil`、`trunc`、`pow`、`fmod`、`sin`、`cos`、
     `tan`、`exp`、`log`、`log10`、`radians`、`degrees`、`isfinite`、`isnan`（内置单精度实现，不依赖 libm；
     `fmod` 支持大被除数/极小除数，除数为 0 抛 `ValueError`）
   - `gc`：`collect`、`mem_free`、`mem_alloc`、`enable`、`disable`、`threshold`
-  - `os`：`sep`、`uname`、`listdir`、`remove`、`unlink`、`getcwd`（薄封装 `fs`）
+  - `os` 支持目录、文件状态、空间查询和改名。`with open(...)` 可分块读取 UTF-8 文本与 `bytes`，接口见第 7.6 节
 - **编译期配置**：`src/mpy_config.h` 一个头文件选择文件系统后端（内部 Flash / W25Qxx / 关闭）、
   内部 Flash 预留大小，以及 `math/gc/os/eval/exec/raw-paste` 等可选功能的裁剪开关
 - **硬件外设**：GPIO、ADC、PWM、UART1..8、硬件 SPI1/SPI2、硬件 I2C1、定时器中断回调（TIM9/TIM10）
@@ -74,6 +74,7 @@ stc32g_mpy/
 │   ├── mp_machine.c                     # machine 外设类（Pin/ADC/PWM/UART/SPI/I2C/Timer）
 │   ├── mp_extra_modules.c               # time / sys / math / gc / os 模块
 │   ├── mp_fs.c                          # 文件系统：内部 Flash 或 W25Qxx（按配置选择）
+│   ├── mp_vfs.c / mp_vfs_path.c         # 文件对象、逻辑目录和 os 文件接口
 │   └── mp_repl.c                        # 友好 REPL / raw REPL（mpremote 兼容）
 ├── firmware/                 # STC32G144K246 目标端口
 │   ├── main.c                           # 固件入口（含 fs main.py 自启动）
@@ -146,6 +147,7 @@ Intel HEX，并校验映像范围、Flash 预算与 `FF:0000` 复位向量。
 |---|---|
 | `--optimize speed\|size` | C251 优化目标；**默认 `size`**，`speed` 可用于对比旧基线 |
 | `--fs internal\|w25qxx\|none` | 临时覆盖 `src/mpy_config.h` 的 `MP_FS_BACKEND`（不改头文件）；`w25qxx`/`none` 变体在 `build-keil/out-w25qxx/`、`build-keil/out-none/` 编译，并复制为 `build-keil/out/firmware_w25qxx.*` / `firmware_none.*`，不覆盖默认 `firmware.*` |
+| `--fs-probe` | 独立生成内部 EEPROM 只读诊断版 `build-keil/probe/firmware.hex`，跳过 `main.py` 和自动建目录。不能与 `--clean` 或其他后端组合。详见第 7.6 节 |
 | `--jobs N` | 并行编译线程数（默认 CPU 核数） |
 | `--clean` | 先删除 `build-keil/` 再完整重建 |
 | `-v` / `--verbose` | 输出每个源文件的编译结果 |
@@ -159,21 +161,21 @@ Intel HEX，并校验映像范围、Flash 预算与 `FF:0000` 复位向量。
 
 | 项目 | 内部 Flash 文件系统（默认） | 外接 W25Qxx |
 |---|---|---|
-| 代码 + 常量（默认 `size`） | `95,463 + 11,072 = 106,535` 字节 | `95,109 + 11,021 = 106,130` 字节 |
-| 原始源码基线（旧默认 `SPEED`，启用覆盖） | `110,262` 字节 | `109,702` 字节 |
-| 减少的 Flash 占用 | 3,727 字节（3.38%） | 3,572 字节（3.26%） |
-| XDATA | 24,549 字节 | 24,589 字节 |
-| 128 KiB XRAM 扣除 XDATA 和 HDATA 后的余量 | 8,219 字节 | 8,179 字节 |
+| 代码 + 常量（默认 `size`） | `117,149 + 12,551 = 129,700` 字节 | `115,912 + 12,416 = 128,328` 字节 |
+| 可用程序空间余量 | 105,820 字节 | 121,528 字节 |
+| XDATA | 26,593 字节 | 26,606 字节 |
+| 128 KiB XRAM 扣除 XDATA 和 HDATA 后的余量 | 6,175 字节 | 6,162 字节 |
 | 用户 EEPROM 预留 | `FC:2800 .. FC:67FF`，16 KiB（32 × 512 字节扇区） | `FC:2800 .. FC:2FFF`，2 KiB（代码基址 `FC:3000`） |
 | EDATA | 15,872 / 16,384 字节（含约 15.5 KiB 硬件栈） | 15,872 / 16,384 字节 |
 | HDATA（XRAM） | 98,304 字节（48 KiB 对象堆 + 48 KiB AST arena） | 98,304 字节 |
 | 完整 Program Size / 映像范围 | 以本次构建输出与 `build-keil/out/firmware.map` 为准 | `build-keil/out/firmware_w25qxx.map` |
 
-`--fs none` 关闭文件系统与 `main.py` 启动，代码和常量合计 103,126 字节，输出到
+`--fs-probe` 生成内部只读诊断版，代码和常量合计 125,704 字节。
+`--fs none` 关闭文件系统与 `main.py` 启动，代码和常量合计 109,019 字节，输出到
 `build-keil/out-none/` 并复制为 `build-keil/out/firmware_none.*`。外接版和无文件系统版均会使用内部版的文件区地址，切换前请先备份脚本。
 
 `build.py` 校验 HEX 校验和、Flash 地址范围、内部预留区和大小预算，并将复位、Timer0、USB、
-TIM9/TIM10 四个向量的跳转目标与链接表逐项比对。三个版本的 HEX 有效数据量均与 `code+const` 一致。
+TIM9/TIM10 四个向量的跳转目标与链接表逐项比对。四个版本的 HEX 有效数据量均与 `code+const` 一致。
 BIN 在代码段和向量之间用 `0xFF` 填充，长度表示地址跨度。`--optimize speed` 只切换当前源码的编译目标，仍使用 `NOOVERLAY`。
 
 > **SDCC 路径（历史）**：`make firmware` 仍保留 SDCC MCS-251 构建，依赖同级目录
@@ -200,6 +202,7 @@ BIN 在代码段和向量之间用 `0xFF` 填充，长度表示地址跨度。`-
 #define MP_ENABLE_MATH        1   /* import math */
 #define MP_ENABLE_GC          1   /* import gc */
 #define MP_ENABLE_OS          1   /* import os */
+#define MP_ENABLE_VFS (MP_FS_BACKEND != MP_FS_NONE) /* open and os file operations */
 #define MP_ENABLE_EVAL_EXEC   1   /* eval()/exec() */
 #define MP_ENABLE_REPL_PASTE  1   /* raw-paste REPL 模式 */
 ```
@@ -255,9 +258,18 @@ mpremote connect /dev/ttyACM0 eval "3 * 4"
 ```
 
 `mpremote run` 通过 raw REPL 把 PC 上的脚本源码直接送入 RAM 执行，无需写入 Flash，适合
-开发调试（单次源码上限约 8191 字节；支持 raw-paste 分块）。当前未实现 MicroPython VFS
-协议，因此不支持 `mpremote ls/cp/rm/mount`，请使用 `fs` 模块管理系统内部 Flash 或
-W25Qxx（最低 W25Q16）上的文件。
+开发调试。单次源码上限 8191 字节，支持 raw-paste 分块。启用 VFS 后可用 `mpremote` 管理板上文件。
+下面的命令使用 Windows 串口名，请按实际设备替换 `COM8`。先确认 `demo.py` 未被占用，上传会覆盖同名文件。
+
+```bash
+mpremote connect COM8 fs ls :/
+mpremote connect COM8 fs cp examples/hello.py :/demo.py
+mpremote connect COM8 fs cp :/demo.py demo-backup.py
+mpremote connect COM8 exec "import os; os.rename('/demo.py', '/demo2.py')"
+mpremote connect COM8 fs rm :/demo2.py
+```
+
+已用 `mpremote 1.29.0` 的传输及文件命令代码连接主机模拟器验证。`mpremote mount` 映射电脑目录及从文件动态导入模块均未实现。编辑器直接使用 raw REPL 的调用示例见第 7.6 节。
 
 ### 友好 REPL 快捷键
 
@@ -271,7 +283,7 @@ W25Qxx（最低 W25Q16）上的文件。
 
 ### 进入下载模式
 
-- 固件运行时向 USB-CDC 发送 `@STCISP#`，主循环检测到后执行复位序列进入 ISP 下载模式
+- 在友好模式向 USB-CDC 发送 `@STCISP#`（raw 模式先按 `Ctrl-B` 退出，传输期间不触发 ISP），主循环检测到后执行复位序列进入 ISP 下载模式
   （若脚本阻塞在纯 C 长操作中，可能需要按 P32+复位）。
 - 也可按住 **P32** 再按 **RST**（或断电重上电）进入 USB-HID 下载。
 
@@ -294,7 +306,8 @@ W25Qxx（最低 W25Q16）上的文件。
 - 内建：`print(sep=, end=)`、`len`、`range`、`int`（支持 `int(s, base)`、`base=0` 自动进制）、
   `float`、`str`、`repr`、`bool`、`type`、`abs`、`list`、`tuple`、`dict`、`min`、`max`、`sum`、`any`、
   `all`、`round`（可选 ndigits）、`chr`、`ord`、`hex`、`bin`、`oct`、`sorted(reverse=)`、`reversed`、
-  `enumerate`、`zip`、`eval`、`exec`
+  `enumerate`、`zip`、`eval`、`exec`、`bytes`、`open`（启用 VFS 时）
+- 支持 `b"..."`、`bytes` 索引、切片、拼接、重复、迭代、成员测试，以及 `str.encode()`、`bytes.decode()`、`bytes.hex()`。支持单个文件对象的 `with open(...) as f`。
 - 方法：
   - `list`：`append`、`pop`、`clear`、`insert`、`remove`、`index`、`count`、`reverse`、
     `extend`（自扩展安全）、`sort(reverse=)`
@@ -307,20 +320,19 @@ W25Qxx（最低 W25Q16）上的文件。
   `raise`（可重抛）、`raise ValueError("msg")`、`assert cond[, msg]`；异常类名
   `Exception/ValueError/TypeError/NameError/ZeroDivisionError/IndexError/KeyError/
   AssertionError/RuntimeError/AttributeError/SyntaxError/ImportError/MemoryError/
-  OverflowError/KeyboardInterrupt` 作为全局可调用名；现有运行时错误会按类型分类
+  OverflowError/KeyboardInterrupt/OSError/IOError` 作为全局可调用名；现有运行时错误会按类型分类
 - 模块：`math`（`pi/e/sqrt/fabs/floor/ceil/trunc/pow/fmod/sin/cos/tan/exp/log/log10/
   radians/degrees/isfinite/isnan`；`fmod(x, 0)` 抛 `ValueError`）、`gc`（`collect/mem_free/mem_alloc/enable/disable/
-  threshold`）、`os`（`sep/uname/listdir/remove/unlink/getcwd`）、`time`（`ticks_add` 等，`utime` 别名）
+  threshold`）、`os`（`sep/uname` 和第 7.6 节的文件接口）、`time`（`ticks_add` 等，`utime` 别名）
 
 ### 6.2 不支持
 
-- `bytes`/`bytearray`、`set`、`complex`
-- 类、lambda、推导式、生成器、`with`
+- `bytearray`、`set`、`complex`
+- 类、lambda、推导式、生成器、通用上下文管理器
 - `*args`/`**kwargs`、闭包（函数只能读全局或 `global`，不能捕获外层函数局部变量）
 - 链式比较的 Python 语义（`a < b < c` 左结合）
 - 非整数浮点指数的 `**`（如 `2 ** 0.5` 抛错；指数须为整数或等价整数值的浮点。
   `math.pow` 支持非负底数的小数指数，负底数仅支持整数指数，否则抛 `ValueError`）
-- `open()` 内建
 - 切片删除（`del a[1:3]`）；`del obj.attr` 会抛 `AttributeError`
 - 异常值以字符串表示，`as e` 绑定在 handler 结束后仍保留；异常类名是可调用字符串而非
   真实类对象
@@ -373,7 +385,7 @@ uart2 = UART(2, 115200, tx="P11", rx="P10")  # 可选自定义 tx/rx 引脚
 - `UART.write(data)` 支持 `str` 或 `list/tuple[int]`（字节值须 0..255），返回写入长度；底层
   使用逐飞库的 DMA 单字节查询方式，阻塞发送，仅有 1 字节预取缓存，无接收 FIFO/中断缓冲。
 - `UART.read([n])`：默认读 1 字节；`read(n)` 最多读 `n` 字节；`read(None)` 持续读取直到当前
-  接收为空（上限 65535 字节）。非阻塞，返回 `list[int]`（无 `bytes` 类型），无数据返回 `[]`。
+  接收为空（上限 65535 字节）。非阻塞，返回 `list[int]`，无数据返回 `[]`。
 - **目标端 `UART.any()` 仅有 1 字节预取缓存，只会返回 0 或 1**；不能用 `while uart.any():`
   判断全部待读数据，请改用 `uart.read(None)` 或指定长度（主机模拟器 `any()` 返回缓冲字节数）。
 - UART1..8 波特率发生器分别使用 TIM1..TIM8。
@@ -454,7 +466,54 @@ finally:
 - `Timer.deinit()` 停止定时器并释放回调引用。软复位会停止全部定时器。
 - 启动时会回读运行位、时钟模式和中断使能位，检查失败会报 `timer start failed`。回读通过仅表明配置生效，仍需检查回调计数。
 
-### 7.6 持久文件系统 `fs`（内部 Flash / W25Qxx 可选，最低 W25Q16）
+### 7.6 文件系统与编辑器对接
+
+内部 Flash 与 W25Qxx 版默认启用 `open()` 和 `os` 文件接口。两者共用原有 `fs` 数据和根目录的 `main.py`，无需转换磁盘格式。诊断版只允许读取，写模式报 `OSError`，错误码为 30。
+
+```python
+import os
+os.mkdir('/src')                     # 在空卷上运行一次
+with open('/src/a.py', 'x', encoding='utf-8') as f:
+    f.write("print('你好')\n")
+with open('/src/a.py', 'rb') as f:
+    print(f.read(256).hex())
+for entry in os.ilistdir('/src'):
+    print(repr(entry))
+print(os.stat('/src/a.py')[6])       # 文件字节数
+print(os.statvfs('/')[6])            # 空闲槽位数
+```
+
+| 接口 | 行为 |
+|---|---|
+| `open(file, mode='r')` | `r` 读已有文件，`w` 立即清空或创建，`a` 每次写到末尾，`x` 独占新建。可加 `+` 读写及 `b` 二进制或 `t` 文本 |
+| `read(n)`、`readline(n)`、`readlines()`、`for line in f` | 文本为 UTF-8，`n` 按字符计，二进制返回 `bytes`。到末尾返回空字符串或空字节串。省略 `n` 的 `read()` 必须能将剩余内容放进堆 |
+| `write(data)`、`seek(offset, whence)`、`tell()`、`truncate(size)` | 文本写返回字符数，二进制写返回字节数。位置和文件长度始终按字节计，`whence` 为 0/1/2，分别相对开头、当前位置、末尾。文本定位须对齐 UTF-8 边界 |
+| `flush()`、`close()`、`closed`、`name`、`mode` | 写操作同步提交。`with` 退出时关闭，含异常及提前返回。一个文件可有多个读句柄，写句柄排他 |
+| `os.listdir()`、`os.ilistdir()` | 可传目录路径。前者返回名称列表，后者返回可遍历的 `(name, type, 0, size)` 列表。普通文件类型 `0x8000`，目录 `0x4000` |
+| `os.stat(path)`、`os.statvfs('/')` | 均返回十元组。`stat` 的 `[0]` 为模式，`[6]` 为字节数，三个时间戳均为 0。`statvfs` 的 `[0]` 为块大小，`[2]` 为总块数，`[3]` 为空闲块数，`[6]` 为空闲槽位 |
+| `os.getcwd/chdir/mkdir/rmdir/rename/remove/unlink/sync` | 支持 `/`、相对路径、`.`、`..`。只删除空目录。改名同步更新子路径，目标已存在会拒绝覆盖。软复位释放句柄，工作目录回到 `/` |
+
+**路径和容量**　根目录不占槽。文件及子目录合计 16 槽，每个子目录占一个以 `/` 结尾的零长度目录项。去除开头的 `/` 后，完整路径按 UTF-8 计算，文件最多 23 字节，目录最多 22 字节，不能含 NUL。旧 `fs` 使用扁平名称，绕过工作目录，避免用它直接修改目录标记。内置版需要连续扇区，外接版各槽容量独立，空闲块总数不能保证一次写入一定成功。
+
+#### VS Code 插件通过 raw REPL 传输
+
+1. 串口进入 `Ctrl-A` 后等待 raw 提示符 `>`。同一会话内逐条发送源码，每条以 `Ctrl-D` 结束。普通 raw 先接收 `OK`，再按 `stdout + 0x04 + stderr + 0x04 + >` 收取结果。raw-paste 发 `05 41 01` 协商，按返回的窗口和 `0x01` 流控发送，结束应答是 `0x04`。每条命令检查错误帧。传输中不要发送空命令加 `Ctrl-D`，这会软复位。
+2. 浏览目录时逐项 `print(repr(entry))`，避免整个列表超过普通 `repr` 缓冲。路径作为转义后的 Python 字符串字面量传入。上传用 `bytes` 字面量，每块建议 256～1024 字节，最大解码字面量 1024 字节。将任意字节编码为 `\xHH` 可避开串口控制字符。下载可用 `.hex()` 返回 ASCII，读到空行为止。
+
+```python
+# 下列各行依次作为独立 raw 命令执行，保持同一个解释器会话
+f = open('/.tmp1', 'xb')
+print(f.write(b'\x00\x04\xff'))     # 每块核对实际写入长度
+f.close()
+f = open('/.tmp1', 'rb')
+print(f.read(256).hex())              # 重复这一行，第一次输出 0004ff
+f.close()
+```
+
+3. 保存已有文件时，先用 `xb` 写唯一临时文件，关闭并读回比对。把原文件改为未占用的备份名，再把临时文件改为目标名，确认后移除备份。第二次改名失败时恢复备份。传输中断后先关闭遗留句柄，检查临时文件和备份再重试。多次更名不具备断电原子性，槽位或空间不足时应保留原件并提示用户。
+4. `except OSError as e` 可读 `e.errno`、`e.args`。常见错误有 `2 ENOENT`、`5 EIO`（含挂载失败）、`16 EBUSY`、`17 EEXIST`、`20 ENOTDIR`、`21 EISDIR`、`27 EFBIG`、`28 ENOSPC`、`30 EROFS`、`36 ENAMETOOLONG`、`39 ENOTEMPTY`。收到 `EIO` 时保留错误，不能当空目录处理。完成后用 `Ctrl-B` 退出 raw。
+
+#### 原有 `fs` 整文件接口
 
 文件系统后端由 `src/mpy_config.h` 中的 `MP_FS_BACKEND` 在编译期选择，Python API 一致：
 
@@ -474,11 +533,22 @@ fs.remove("hello.txt")          # 删除并释放槽位/扇区
 - 只有目录区**全部为 0xFF（空白）**且魔数无效时，首次挂载才初始化新目录（内部后端写
   `MPFS2`，W25Q 写 `W25FS1`）。
 - 若目录区有非 0xFF 数据但魔数不匹配（例如其它后端的数据、已有文件系统或损坏数据），
-  `fs.mount()` 失败并保留原数据：内部后端报 `internal flash unavailable`，W25Q 报
-  `W25Qxx not found`；`main.py` 自启动静默跳过。切换后端后目标介质若非空白，必须先用
-  STC-ISP/编程器擦除对应区域，挂载不会自动覆盖。
-- 内部后端还会校验目录项扇区范围（`start`/`count` 不越界）及文件大小不超过已分配扇区；
-  校验失败拒绝挂载，读取越界内容报 `corrupt file`。
+  `fs.mount()` 失败并保留原数据。内部后端报 `unknown EEPROM directory`，W25Q 报
+  `W25Qxx not found`。启动时静默跳过 `main.py`。先备份并核对介质内容，避免擦除未知数据。
+- 内部后端在挂载时校验 `start` 和 `count`，越界报 `invalid directory entry`。
+  读取时才检查文件大小是否超过已分配扇区，越界报 `corrupt file`。
+- 内部常规版首次挂载时仅在目录前 456 字节全部为 `0xFF` 时直接写入新目录，省去一次扇区擦除。
+  后续写入文件或删除文件时仍会擦除整个目录扇区。初始化 IAP、读取目录、首次写入目录失败分别报
+  `IAP init failed`、`IAP directory read failed`、`directory init failed`。
+
+**只读诊断**　已运行常规固件时先用 `import fs; print(len(fs.list()))` 检查已挂载目录。
+普通 `fs.mount()` 遇空白目录会写入。若需保留故障现场，先备份 EEPROM，确认芯片现有硬件选项允许保留
+用户区，并检查 STC-ISP 的 EEPROM 缓冲区。下载程序本身可能擦除或覆盖 EEPROM，无法确认时请勿重刷。
+
+`python tools/keil/build.py --fs-probe` 生成独立诊断固件。仅此版本提供 `fs.probe()` 和 `fs.probe_end()`。
+前者返回 `MPFS2 OK`、`blank EEPROM directory` 或具体失败信息，成功时挂载只读目录。
+后者返回配置范围最后一个字节的 IAP 读取是否成功，不能据此推断可写容量。
+诊断版不创建目录、不运行 `main.py`，`fs.write()` 和 `fs.remove()` 均报 `read-only probe`。
 
 #### 默认：内部 Flash/EEPROM（`MP_FS_BACKEND = MP_FS_INTERNAL`）
 
@@ -488,7 +558,7 @@ fs.remove("hello.txt")          # 删除并释放槽位/扇区
 - 布局：扇区 0 为 512 字节目录（魔数 `MPFS2` + 16 个 28 字节目录项），其余 31 个扇区
   由文件**动态连续分配**，删除时释放；最大单文件 `(sectors-1) * 512` 字节（默认 15.5 KiB），
   连续分配可能产生碎片
-- 16 个文件槽；文件名 1..23 个 ASCII 字符（不能含 NUL），内容按 `str` 处理；同名覆盖即使
+- 16 个文件槽；存储名 1..23 字节（不能含 NUL），旧 `fs` 接口按 `str` 处理；同名覆盖即使
   16 槽已满也可用，删除后槽位可复用
 - 写入前自动按 512 字节扇区擦除；整文件重写时分配可忽略旧文件占用、复用旧扇区
 - **硬件选项**：STC-ISP 中 EEPROM 大小须与构建日志的预留值一致（默认 16 KB），修改后
@@ -518,7 +588,7 @@ fs.remove("hello.txt")          # 删除并释放槽位/扇区
   每槽 16 个 4 KiB 扇区 = **64 KiB**；槽位 i 数据起始扇区 = `1 + i*16`
 - 支持 Winbond W25Q 系列（JEDEC `0xEF4015..0xEF401F`，**最低 W25Q16（2 MiB）**；
   W25Q16/32/64/128 等均可），实际只用目录扇区 + 16 槽 × 64 KiB（约 1 MiB + 4 KiB）
-- 16 个固定槽位，文件名 1..23 个 ASCII 字符（不能含 NUL），内容按 `str` 处理；同名覆盖
+- 16 个固定槽位，存储名 1..23 字节（不能含 NUL），旧 `fs` 接口按 `str` 处理；同名覆盖
   即使 16 槽已满也可用，删除后槽位可复用；单文件最大 65,535 字节（目录中大小字段为
   `uint16_t`），写入按 4 KiB 扇区擦除
 - 未接 W25Q、接线/ID 不对或容量低于 W25Q16 时：`fs.mount()` 报 `W25Qxx not found`，
@@ -554,8 +624,7 @@ print(os.sep, os.uname()[0], os.listdir())              # "/" "stc32g" [...]
 `math.fmod(x, y)` 对 `y == 0` 抛 `ValueError`，内部按指数对齐的有界算法处理大被除数、
 负除数和极小除数。
 
-`gc.collect()` 为空操作（对象采用引用计数回收）；`os.listdir/remove` 直接映射当前
-文件系统后端（内部 Flash 或 W25Qxx）。
+`gc.collect()` 为空操作（对象采用引用计数回收）；`os` 文件接口使用编译时选择的存储后端。
 
 **`eval()` / `exec()` 与 AST arena**：每次解析先记录当前 AST arena 水位，执行完成、
 抛异常或语法错误后回退到该水位，因此循环调用临时 `eval('1+2')` / `exec('x=40')` 不会
@@ -581,14 +650,14 @@ print(os.sep, os.uname()[0], os.listdir())              # "/" "stc32g" [...]
 | 对象回收 | 16 位饱和引用计数（`0xFFFF` 静态对象，`0xFFFE` 饱和）；递归释放 list/tuple/dict/method；不回收循环引用 |
 | 目标 EDATA | 15,872 / 16,384 字节（含约 15.5 KiB 硬件栈，Keil 构建） |
 | 目标 HDATA（XRAM） | 96 KiB（48 KiB 堆 + 48 KiB AST arena） |
-| 目标 XDATA | 内部版 24,549 字节，外接版 24,589 字节，与 HDATA 共享 128 KiB XRAM |
-| 目标代码和常量 | 内部版 106,535 字节，外接版 106,130 字节，无文件系统版 103,126 字节。构建参数见第 3.2 节 |
+| 目标 XDATA | 内部版 26,593 字节，外接版 26,606 字节，与 HDATA 共享 128 KiB XRAM |
+| 目标代码和常量 | 内部版 129,700 字节，外接版 128,328 字节，无文件系统版 109,019 字节。构建参数见第 3.2 节 |
 
 ---
 
 ## 9. 首次硬件验证清单
 
-**内部 Flash 实测状态**　上一版（107,184 字节）通过了 15,872 字节文件跨扇区读写和软复位保留测试，超限写入保留原文件。USB raw-paste 的 127～4,097 字节边界用例也已通过。该版在 `str(1.5)` 时复位，TIM9/TIM10 回调计数为零，未捕获的异常显示为 `RuntimeError`。内置版（106,535 字节）实板复测已通过这三项，1,021 ms 内 TIM9/TIM10 分别回调 20 次、10 次，连续 500 次嵌套浮点格式化通过。切换镜像后 `fs.mount()` 报 `internal flash unavailable`，原因待确认，未进行强制格式化。
+**内部 Flash 实测状态**　上一版（107,184 字节）通过了 15,872 字节文件跨扇区读写和软复位保留测试，超限写入保留原文件。USB raw-paste 的 127～4,097 字节边界用例也已通过。该版在 `str(1.5)` 时复位，TIM9/TIM10 回调计数为零，未捕获的异常显示为 `RuntimeError`。内置版（106,535 字节）实板复测已通过这三项，1,021 ms 内 TIM9/TIM10 分别回调 20 次、10 次，连续 500 次嵌套浮点格式化通过。切换镜像后一度报 `internal flash unavailable`。随后一次下载日志显示 EEPROM 从 2 KB 调为 16 KB，COM8 上连续 3 次 `fs.mount()` 返回 `True`，目录为空。故障当时的 EEPROM 内容没有回读，无法确定原始失败分支。本次 VFS 固件已完成主机测试与 Keil 构建，尚未烧录到实体板验证。
 
 在 TIM9、TIM10 空闲时，可运行 `mpremote connect COM8 run tests/board_smoke.py`（按实际串口调整）。脚本不读写文件或引脚，约 1,020 ms 内两路应分别触发约 20 次、10 次，停止后计数应保持不变。随后应看到 `TIMERS PASS`、`1.5` 和 `FLOAT PASS`。在友好 REPL 中分别输入 `a=[];a[0]=7` 和 `import math;math.fmod(2,0)`，应依次显示 `IndexError` 和 `ValueError`。
 
@@ -640,7 +709,7 @@ print(os.sep, os.uname()[0], os.listdir())              # "/" "stc32g" [...]
 
 链接命令通过 `-Wl-b CSEG=...` / `-Wl-b CSEG2=...` 绑定代码段；后处理脚本
 `mcs251_firmware.py` 校验复位入口、GSINIT 栈初始化、代码段范围与重叠、XRAM 范围。
-当前 Flash 余量仅约 0.9 KiB（主段）/0.5 KiB（CSEG2 顶部），新增功能时优先考虑：
+历史 SDCC 版本的 Flash 余量仅约 0.9 KiB（主段）/0.5 KiB（CSEG2 顶部），新增功能时优先考虑：
 
 1. 调整 `CSEG2_NAMES` / `CSEG2_FW_NAMES` 平衡两个代码段；
 2. 精简功能或错误字符串；
@@ -679,9 +748,20 @@ make -C host test_scripts  # 脚本回归（默认同时跑 mpy_host 与 mpy_hos
   `fs_extra`、`fs_limits`、`features`、`features2`、`exceptions`、`del_unpack`、`time_math`、
   `runtime_limits`、预期失败的 `errors`、内联 `-c` 检查与 REPL 协议测试。
 
+`vfs_*.py` 覆盖文件模式、句柄、文本和二进制、目录、空间与错误码。`test_boot` 也构建只读诊断版，检查写操作被拒绝、原有目录和数据保持不变。`test_repl` 包含 ISP 触发串的分包及 raw 模式隔离测试。
+
+可选的 `mpremote` 集成测试使用进程管道连接模拟器，不访问板子。先构建两种模拟器并在 Python 环境中安装 `mpremote==1.29.0`，再从项目根目录执行以下命令（POSIX shell）。Windows 可将 `MPY_HOST` 设为对应 `.exe` 的完整路径。
+
+```bash
+MPY_HOST=host/mpy_host python tests/test_mpremote.py
+MPY_HOST=host/mpy_host_w25 python tests/test_mpremote.py
+```
+
+测试覆盖 `ls/cp/rm`、中文路径、全部 256 种字节、内置 15,872 字节和外接 65,535 字节文件往返、跨扇区覆盖、扩容搬迁、空间不足及软复位。实际 USB 时序和 Flash 擦写仍需实板确认。
+
 覆盖内容补充：`advanced.py` 覆盖 SPI/I2C/Timer 与外设；`fs_extra.py` 覆盖多扇区读写、
 覆盖、删除复用与重挂载持久化；`fs_limits.py` 覆盖 16 文件槽上限、满槽覆盖、删除复用、
-23/24 字符文件名限制与重挂载；`time_math.py` 覆盖 `time.ticks_add` 的 32 位回绕与
+23/24 字节文件名限制与重挂载；`time_math.py` 覆盖 `time.ticks_add` 的 32 位回绕与
 `math.fmod` 的符号/大数/极小除数/除零；`runtime_limits.py` 覆盖临时 `eval/exec` 的 AST
 回收与函数创建后的保留、`str.replace` 的 count、列表越界/自扩展、`sorted(reverse=)`、
 `reversed`、`math.fmod` 域错误、`Timer(period_ms=)` 与实例 `type`/`repr`。主机
@@ -707,7 +787,7 @@ make -C host test_scripts  # 脚本回归（默认同时跑 mpy_host 与 mpy_hos
 
 ## 12. 已知限制与后续方向
 
-- **未在真实硬件上烧录验证**（编译、链接、映像校验 + 主机模拟测试通过）；首次上板
+- **本次 VFS 版本未在真实硬件上烧录验证**（编译、链接、映像校验 + 主机模拟测试通过）；首次上板
   请按第 9 节逐项确认。
 - 解释器为 AST 树遍历 + 引用计数，不适合重计算。对象使用 16 位饱和引用计数
   （`0xFFFF` 表示静态对象，`0xFFFE` 饱和后不再递增），释放时递归释放容器元素与
@@ -716,8 +796,8 @@ make -C host test_scripts  # 脚本回归（默认同时跑 mpy_host 与 mpy_hos
 - **AST 保留限制**：`eval/exec`/REPL 的临时解析在执行后回退 arena，但一旦创建函数对象
   就会 pin 当前 arena 高水位，该解析单元及此前未回收 AST 保留到软复位（详见 7.7 节）；
   大量/反复定义函数会持续占用 48 KiB arena，可能报 `MemoryError`。
-- 仍不支持：`bytes`/`set`、类、lambda、推导式、生成器、`with`、`*args`/`**kwargs`、闭包、
-  `open()`、链式比较 Python 语义、切片删除等（完整列表见 6.2 节）。
+- 仍不支持 `bytearray`、`set`、类、lambda、推导式、生成器、通用上下文管理器、`*args`/`**kwargs`、闭包、
+  链式比较 Python 语义、切片删除等（完整列表见 6.2 节）。
 - 异常实例以字符串表示，异常类名为全局可调用字符串；`ValueError("x")` 构造即抛出；
   `as e` 绑定在 handler 后保留。
 - 主机模拟器为 64 位构建，AST 节点比 32 位目标大，因此主机回归脚本按
@@ -736,14 +816,14 @@ make -C host test_scripts  # 脚本回归（默认同时跑 mpy_host 与 mpy_hos
   非空白未知目录拒绝挂载且不覆盖原数据）：
   - 内部 Flash：默认 16 KiB 预留（`MP_INTERNAL_FLASH_SECTORS=32`），目录占 1 扇区，
     其余扇区动态连续分配，存在碎片可能；单文件最大 `(sectors-1)*512`（默认 15.5 KiB），
-    最多 16 个文件，文件名 ASCII ≤23，内容按 `str` 处理；目录项越界校验失败会拒绝挂载；
+    文件与目录最多 16 项，存储名 ≤23 字节；目录项越界校验失败会拒绝挂载；
     芯片 EEPROM 选项须与构建日志中的预留大小一致。
   - W25Qxx：**最低 W25Q16**（JEDEC `0xEF4015..0xEF401F`），固定 16 槽 × 64 KiB，单文件
     最大 65,535 字节，需外接芯片并占用 P6.4(CS)/P8.1(MOSI)/P8.2(MISO)/P8.3(SCK)；挂载
     期间这些引脚不可用于其它设备。
 - `MP_FS_BACKEND = MP_FS_NONE` 时 `import fs` 失败且不执行 `main.py`；`MP_ENABLE_* = 0`
   可在 `src/mpy_config.h` 中裁剪对应模块/内建/raw-paste 以进一步减小固件。
-- `mpremote` 仅支持 REPL/run/exec/eval 类命令，不支持 VFS 文件传输命令；文件用 `fs` 模块。
+- `mpremote` 支持板上文件传输，不支持 `mpremote mount`。目录无时间戳，写入和更名缺少断电保护。
 - 目标构建以 Keil C251 为主（`tools/keil/build.py`，私有工具副本 + 单字节中断号补丁）；
   默认 `--optimize size` + 链接 `NOOVERLAY`，`speed` 仅作基线；SDCC 双代码段构建仍保留
   但未随完整特性集重新验证，旧版仅剩约 0.5 KiB 余量。

@@ -15,6 +15,7 @@ host/mpy_host_w25.pdb
 *.omf
 *.map
 *.log
+vscode-extension/out/
 
 # Local scratch / editor state
 .scratch/

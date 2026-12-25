@@ -56,7 +56,10 @@ enum {
     MP_MODULE,
     MP_RANGE,
     MP_INSTANCE,
-    MP_METHOD
+    MP_METHOD,
+    MP_BYTES,
+    MP_FILE,
+    MP_OSERROR
 };
 
 /* ------------------------------------------------------------------------- */
@@ -227,6 +230,9 @@ void    mp_release(MpValue v);
 MpValue mp_str_alloc(uint16_t len);
 MpValue mp_str_new(const char *s, uint16_t len);
 MpValue mp_str_cstr(const char *s);
+MpValue mp_bytes_new(const char *s, uint16_t len);
+int mp_utf8_valid(const uint8_t *p, uint16_t len);
+int mp_oserror_attr(MpValue v, const char *name, MpValue *out);
 
 MpValue mp_list_new(uint16_t cap);
 int     mp_list_append(MpValue list, MpValue item); /* retains item */

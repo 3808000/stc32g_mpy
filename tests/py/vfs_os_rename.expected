@@ -1,0 +1,11 @@
+mount True
+rename_list True
+rename_data True
+old_gone 2
+rename_conflict 17
+rename_keep True True
+rename_missing 2
+move_dir True
+move_data True
+dir_rename True True True
+dir_rename_data True

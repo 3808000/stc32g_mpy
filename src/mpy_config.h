@@ -8,6 +8,8 @@
 #ifndef MPY_CONFIG_H
 #define MPY_CONFIG_H
 
+#define MP_FIRMWARE_VERSION "1.1.0"
+
 /* ------------------------------------------------------------------------- */
 /* Filesystem backend                                                        */
 /* ------------------------------------------------------------------------- */
@@ -49,6 +51,13 @@
 /* ------------------------------------------------------------------------- */
 /* Optional language / runtime features (1 = enabled, 0 = compiled out)      */
 /* ------------------------------------------------------------------------- */
+/* Standard file objects and path operations on the selected volume. */
+#ifndef MP_ENABLE_VFS
+#define MP_ENABLE_VFS (MP_FS_BACKEND != MP_FS_NONE)
+#endif
+#if MP_ENABLE_VFS && (MP_FS_BACKEND == MP_FS_NONE)
+#error "MP_ENABLE_VFS requires a filesystem backend"
+#endif
 #ifndef MP_ENABLE_MATH
 #define MP_ENABLE_MATH 1       /* import math */
 #endif
